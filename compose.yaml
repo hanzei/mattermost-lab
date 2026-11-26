@@ -1,0 +1,144 @@
+# The fixed part of the lab: every service except the app nodes. `./lab start`
+# adds the app nodes from .lab/compose.nodes.yml, generated from the node count.
+# Variables come from lab.env.example and lab.env, exported by ./lab.
+name: golden-path
+
+networks:
+  lab:
+    ipam:
+      config:
+        # App nodes take fixed addresses from .101 up; everything else gets a
+        # dynamic address from the low range so the two never collide.
+        - subnet: ${LAB_SUBNET_PREFIX:?run ./lab instead of docker compose}.0/24
+          ip_range: ${LAB_SUBNET_PREFIX}.0/26
+
+volumes:
+  pgdata:
+  nginx-logs:
+  prometheus-data:
+  grafana-data:
+  loki-data:
+  log-collector-data:
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17.12@sha256:87c8b42f423b45d5247e6aa8fdb2e7762fec164c68a50fe3eb07e7bfcaf4dbcf
+    hostname: postgres
+    environment:
+      POSTGRES_DB: mattermost
+      POSTGRES_USER: mmuser
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    # max_connections per the HA docs. Logs go to JSON files under the data
+    # volume, where the log collector tails them.
+    command:
+      - postgres
+      - -c
+      - max_connections=1024
+      - -c
+      - logging_collector=on
+      - -c
+      - log_destination=jsonlog
+      - -c
+      - log_directory=log
+      - -c
+      - log_min_duration_statement=500
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./config/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    networks: [lab]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mmuser", "-d", "mattermost"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  postgres-exporter:
+    image: docker.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+    hostname: postgres-exporter
+    environment:
+      DATA_SOURCE_URI: postgres:5432/mattermost?sslmode=disable
+      DATA_SOURCE_USER: monitoring
+      DATA_SOURCE_PASS: monitoring
+    networks: [lab]
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
+
+  nginx:
+    image: docker.io/library/nginx:1.30.8@sha256:755983e0e0e568e4c86297cc91485d7a6f9fb73e42d8a19cdba3eac9e8b8cfc9
+    hostname: nginx
+    ports:
+      - 127.0.0.1:${MATTERMOST_PORT}:80
+    volumes:
+      - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # Upstreams and the address-to-node map, generated from the node count.
+      - ./.lab/nginx:/etc/nginx/lab:ro
+      - nginx-logs:/var/log/nginx
+    networks: [lab]
+    restart: unless-stopped
+
+  nginx-exporter:
+    image: docker.io/nginx/nginx-prometheus-exporter:1.5.3@sha256:85666e7fde7e253f1c6d978f9a961245df4c9cdb7677e1866d9bb28e8f9ee41d
+    hostname: nginx-exporter
+    command: ["--nginx.scrape-uri=http://nginx:8080/stub_status"]
+    networks: [lab]
+    depends_on: [nginx]
+    restart: unless-stopped
+
+  log-collector:
+    image: docker.io/otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    hostname: log-collector
+    # Root, to read Postgres's 0600 log files.
+    user: "0"
+    command: ["--config=/etc/otelcol/collector.yaml"]
+    volumes:
+      - ./config/otel/collector.yaml:/etc/otelcol/collector.yaml:ro
+      - pgdata:/pgdata:ro
+      - nginx-logs:/nginx-logs:ro
+      - log-collector-data:/var/lib/otelcol
+    networks: [lab]
+    depends_on: [loki]
+    restart: unless-stopped
+
+  loki:
+    image: docker.io/grafana/loki:3.6.22@sha256:4cf4ceb20e88b0543c88b541a71797c22a46eade04dd588dcdebf9f2b9c36063
+    hostname: loki
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./config/loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    networks: [lab]
+    restart: unless-stopped
+
+  prometheus:
+    image: docker.io/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    hostname: prometheus
+    ports:
+      - 127.0.0.1:${PROMETHEUS_PORT}:9090
+    volumes:
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # Per-node targets, generated from the node count.
+      - ./.lab/prometheus/targets:/etc/prometheus/targets:ro
+      - prometheus-data:/prometheus
+    networks: [lab]
+    restart: unless-stopped
+
+  grafana:
+    image: docker.io/grafana/grafana:12.4.16@sha256:982fa6bf18cc38280a30bf08c3b673486067d4805b25a9d4756688a689a993c7
+    hostname: grafana
+    ports:
+      - 127.0.0.1:${GRAFANA_PORT}:3000
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks: [lab]
+    depends_on: [prometheus, loki]
+    restart: unless-stopped

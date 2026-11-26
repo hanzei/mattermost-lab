@@ -1,0 +1,53 @@
+# Job names follow Parthenon's. Every target's instance label is the name of the
+# app node or service it belongs to. App node targets come from
+# targets/*.json, which ./lab generates from the node count.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    deployment: golden-path
+
+scrape_configs:
+  - job_name: mattermost
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/mattermost.json]
+        refresh_interval: 30s
+
+  - job_name: node
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/node.json]
+        refresh_interval: 30s
+
+  - job_name: otelcol
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/otelcol.json]
+        refresh_interval: 30s
+    static_configs:
+      - targets: [log-collector:8888]
+        labels: {instance: log-collector}
+
+  - job_name: postgres
+    static_configs:
+      - targets: [postgres-exporter:9187]
+        # The PostgreSQL dashboard's variables select on these two labels.
+        labels: {instance: postgres, kubernetes_namespace: golden-path, release: postgres}
+
+  - job_name: nginx
+    static_configs:
+      - targets: [nginx-exporter:9113]
+        labels: {instance: nginx}
+
+  - job_name: loki
+    static_configs:
+      - targets: [loki:3100]
+        labels: {instance: loki}
+
+  - job_name: grafana
+    static_configs:
+      - targets: [grafana:3000]
+        labels: {instance: grafana}
+
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
+        labels: {instance: prometheus}

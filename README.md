@@ -1,9 +1,104 @@
 # Golden Path Lab
 
-A local Mattermost HA cluster installed the way we tell customers to install it:
-app nodes are amd64 AlmaLinux 9 systemd containers that the Parthenon installer
-sets up from the official tarball, with Postgres, nginx, Prometheus, Grafana and
-Loki alongside.
+A local Mattermost HA cluster installed the way we tell customers to install it,
+watched through the observability stack we recommend. It's an internal
+evaluation environment for Mattermost engineers, not a customer demo.
+
+- App nodes are amd64 AlmaLinux 9 containers running systemd. On every fresh
+  start, [Parthenon](https://github.com/mm-tomreeve/implement) installs Mattermost
+  on each one from the official tarball, with node_exporter and an OpenTelemetry
+  Collector. The nodes form one cluster, keep their config in the database (so the
+  System Console stays editable), and share one data directory, `./data`.
+- Postgres, nginx, Prometheus, Grafana and Loki run as stock containers, with the
+  Postgres and nginx exporters and a log collector for Postgres and nginx.
+- Grafana starts with the published Mattermost, Node Exporter, PostgreSQL and
+  NGINX dashboards loaded.
+- A light, steady load (mattermost-load-test-ng) runs through nginx from startup,
+  so the dashboards show real traffic.
+
+## Prerequisites
+
+- macOS on Apple Silicon with Docker Desktop, or Linux x86_64 with Docker Engine.
+  Docker Compose v2 is the only other requirement.
+- Docker Desktop for Mac: turn on **Use Rosetta for x86_64/amd64 emulation on
+  Apple Silicon** (Settings > General) with the **Apple Virtualization framework**
+  VMM. Give Docker at least 8 GB of memory.
+- Internet access on the first start: images, the Mattermost tarball, Parthenon
+  and the load generator's source are downloaded and cached.
+- A Mattermost Enterprise license. Cluster mode and metrics need one; the repo
+  doesn't ship one. For an internal test license, set
+  `MATTERMOST_SERVICE_ENVIRONMENT=test` in `lab.env`.
+
+## Quick start
+
+```sh
+cp ~/path/to/your.mattermost-license license/
+./lab start
+```
+
+When it finishes, `./lab start` prints:
+
+| What | Where | Login |
+|---|---|---|
+| Mattermost (through nginx) | http://localhost:18065 | `sysadmin` / `Sys@dmin-sample1` |
+| Grafana | http://localhost:13000 | `admin` / `admin` |
+| Prometheus | http://localhost:19090 | |
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `./lab start` | Creates or starts the lab. Installs only app nodes that aren't installed yet, seeds sample data once, checks every node joined the cluster, and starts the load. |
+| `./lab stop` | Stops every container. Data is kept. |
+| `./lab reset` | Deletes the lab's containers, volumes and `./data`. Downloads in `.cache/` are kept. |
+| `./lab status` | Shows the containers, which app nodes are installed, and the URLs. |
+
+## Settings
+
+Copy `lab.env.example` to `lab.env` and change what you need; `lab.env` is
+gitignored and wins over the example.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `NODE_COUNT` | 2 | App nodes. Change it any time: `./lab start` adds or removes nodes and reloads nginx. |
+| `MATTERMOST_VERSION` | 12.1.0 | Needs `./lab reset` to change. |
+| `MATTERMOST_SERVICE_ENVIRONMENT` | production | `test` for an internal test license; Mattermost accepts only licenses signed for its environment. Needs `./lab reset` to change. |
+| `PARTHENON_REPO`, `PARTHENON_REF` | | The Parthenon commit to install with, downloaded once into `.cache/parthenon/`. |
+| `PARTHENON_DIR` | empty | A local Parthenon checkout to use instead, e.g. to test a Parthenon change. |
+| `MATTERMOST_PORT`, `GRAFANA_PORT`, `PROMETHEUS_PORT` | 18065, 13000, 19090 | Bound to 127.0.0.1. Need `./lab reset` to change. |
+| `LAB_SUBNET` | 172.29.86.0/24 | Must not overlap another Docker network. Needs `./lab reset` to change. |
+| `DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD` | | Lab-local. |
+
+`./lab start` refuses to run when a setting that needs a reset has changed since
+the lab was created, and says so.
+
+## How a start works
+
+1. Preflight: exactly one license file in `license/`, Docker and Compose, amd64
+   emulation, free ports, a free subnet, Docker memory, settings that need a reset.
+2. Generates the per-node files in `.lab/` from `NODE_COUNT`: the app node
+   services, Prometheus targets and nginx upstreams.
+3. Starts the stock services and the app nodes. App nodes are never recreated,
+   since that would throw away their install.
+4. Checks every node can read, write and delete in the shared data directory.
+5. Runs Parthenon's `install.sh` on node 1 alone (it runs the migrations and
+   seeds the config in the database), then on the other new nodes in parallel. A
+   node counts as installed once `install.sh` succeeds there; a failed or
+   interrupted node is retried on the next start.
+6. Waits for every node to answer, seeds sample data with `mmctl sampledata`
+   (once per database), checks the cluster status lists every node with one
+   config, and starts the load.
+
+## Expected start times
+
+Measured on an Apple Silicon Mac. The targets are 15 minutes for a first start
+with empty caches and 10 minutes for a start after `reset` with warm caches.
+
+| Host | First start, empty caches | After reset, warm caches |
+|---|---|---|
+| OrbStack, Rosetta | not measured yet | about 5 min 15 s (316 s, two nodes) |
+| Docker Desktop, Rosetta | not run yet | not run yet |
+| Linux x86_64 | not run yet | not run yet |
 
 ## Host notes
 
@@ -16,5 +111,37 @@ App nodes are amd64 on every host, so on Apple Silicon they run under emulation.
 | Docker Desktop for Mac, QEMU | not run yet | not run yet | |
 | Linux, Docker Engine, cgroup v2 | not run yet | not run yet | |
 
-chronyd's seccomp filter fails when an amd64 node runs emulated on an arm64
-kernel, so the node image turns it off.
+chronyd's seccomp filter fails to load in some container runtimes (seen on
+OrbStack), so the node image turns it off.
+
+## Testing a Parthenon change
+
+Point `PARTHENON_DIR` in `lab.env` at your checkout. Each install copies it into
+the node, leaving out `.git`, `.venv`, `collections` and test output. Installed
+nodes aren't reinstalled; run `./lab reset` first, or delete a node's marker
+(`docker compose exec mm-app-2 rm /var/lib/golden-path/installed`) to reinstall
+just that node on the next start.
+
+## Troubleshooting
+
+- **The cluster check fails and Mattermost says the license is a test license.**
+  Set `MATTERMOST_SERVICE_ENVIRONMENT=test` in `lab.env` and run `./lab reset`
+  and `./lab start`.
+- **An install failed.** `./lab start` prints the last 40 lines; the full log is
+  `.lab/logs/<node>-install.log`. Fix the cause and run `./lab start` again; it
+  retries only the nodes that aren't installed.
+- **amd64 emulation is slow or broken.** On Docker Desktop, try the QEMU VMM
+  instead of Rosetta.
+- **Node Exporter shows the same numbers for every node.** node_exporter runs
+  inside each node container, so it reports the whole Docker VM. The dashboard
+  still lists every node.
+- **Getting into a node.** `docker compose -p golden-path exec mm-app-1 bash`, then
+  `journalctl -u mattermost` or `/var/log/mattermost/mattermost.log`.
+
+## Tests
+
+- `tests/lab_test.sh`: fast, no Docker. Preflight, generated files and dashboards.
+- `tests/e2e.sh`: the acceptance run against a real lab. Needs a license and
+  takes a long time; it installs nodes several times. Your `lab.env` is kept.
+- `shellcheck lab lib/*.sh scripts/*.sh tests/*.sh`
+- `scripts/fetch-dashboards.sh` refreshes the committed dashboards (maintainers).

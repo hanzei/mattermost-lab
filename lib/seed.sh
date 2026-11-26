@@ -27,8 +27,15 @@ start_load() {
   local log="${LAB_DIR}/.lab/logs/loadtest.log"
   compose build --quiet loadtest > "${log}" 2>&1 \
     || { tail -n 20 "${log}" >&2; die "Building the load generator failed (log: .lab/logs/loadtest.log)."; }
-  # Creates the load's teams and channels; it does nothing once they exist.
-  compose run --rm --no-deps loadtest init -c /etc/loadtest/config.json >> "${log}" 2>&1 \
+  # Creates the load's users, teams and channels; it does nothing once they exist.
+  # It talks to node 1 alone, not through nginx: a user who joins a team on one
+  # node while the other caches their session can stay locked out of that team
+  # on the other node, and init then retries forever.
+  local node1
+  node1="$(node_name 1)"
+  compose run --rm --no-deps --entrypoint sh loadtest -c \
+    "sed -e 's#http://nginx#http://${node1}:8065#' -e 's#ws://nginx#ws://${node1}:8065#' /etc/loadtest/config.json > /tmp/init.json && exec ltagent init -c /tmp/init.json" \
+    >> "${log}" 2>&1 \
     || { tail -n 20 "${log}" >&2; die "Preparing the load failed (log: .lab/logs/loadtest.log)."; }
   compose up -d loadtest >> "${log}" 2>&1 \
     || { tail -n 20 "${log}" >&2; die "Starting the load generator failed (log: .lab/logs/loadtest.log)."; }

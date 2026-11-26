@@ -27,9 +27,7 @@ mattermost_db_password: "@DB_PASSWORD@"
 mattermost_db_sslmode: disable
 mattermost_db_max_open_conns: 100
 
-# Config in the database, so the System Console stays editable with several
-# nodes. Emulated nodes need longer than the default minute to start.
-mattermost_config_store: database
+# Emulated nodes need longer than the default minute to start.
 mattermost_start_wait_seconds: 600
 
 # Every other app node.

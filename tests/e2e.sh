@@ -86,7 +86,8 @@ one_tarball() {
   [[ "${n}" == 1 ]]
 }
 config_value_on() { [[ "$(in_node "$1" env "MMCTL_LOCAL_SOCKET_PATH=${LOCAL_SOCKET}" "${MMCTL}" --local config get "$2")" == "$3" ]]; }
-post_count() { psql_lab 'SELECT count(*) FROM posts'; }
+# Posts created up to the cutoff (ms), so the running load doesn't change the count.
+post_count() { psql_lab "SELECT count(*) FROM posts WHERE createat <= $1"; }
 cluster_reports_missing() {
   local out deadline=$(( $(date +%s) + 180 ))
   while (( $(date +%s) < deadline )); do
@@ -176,7 +177,9 @@ in_node 2 systemctl start mattermost
 
 echo "== Stop and start keep data"
 POST_ID="$(http_check create-post "$(node_ip 1)" 2>/dev/null | sed -n 's/^POST_ID=//p')"
-POSTS_BEFORE="$(post_count)"
+# Five seconds back, so every post up to the cutoff has committed.
+CUTOFF_MS="$(psql_lab 'SELECT ((extract(epoch FROM now()) - 5) * 1000)::bigint')"
+POSTS_BEFORE="$(post_count "${CUTOFF_MS}")"
 STOP_T0=$(date +%s)
 run_lab stop
 check "Stop finishes within a minute" test $(( $(date +%s) - STOP_T0 )) -lt 60
@@ -186,7 +189,7 @@ check "Start after stop succeeds" lab_ok
 check "Start after stop runs no installer" lab_didnt_say ": installing"
 check "Start after stop doesn't seed again" lab_said "sample data already there"
 check "The post made before the stop is still there" http_check post "$(node_ip 1)" "${POST_ID}" present
-check "Post count unchanged by the restart" test "$(post_count)" == "${POSTS_BEFORE}"
+check "Post count unchanged by the restart" test "$(post_count "${CUTOFF_MS}")" == "${POSTS_BEFORE}"
 
 echo "== An interrupted install is retried on the next start"
 in_node 2 rm -f "${INSTALLED_MARKER}"
@@ -206,16 +209,21 @@ check "It says an install is already running" lab_said "already running in mm-ap
 in_node 2 pkill -f 'install.sh -c sleep 600'
 
 echo "== A failed install is reported"
-use_settings "NODE_COUNT=2" "DB_PASSWORD=wrong-password"
+# A Parthenon whose installer always fails.
+BROKEN_PARTHENON="${LOG_DIR}/broken-parthenon"
+mkdir -p "${BROKEN_PARTHENON}"
+printf '#!/bin/sh\necho "install.sh: failing on purpose for tests/e2e.sh" >&2\nexit 1\n' > "${BROKEN_PARTHENON}/install.sh"
+chmod +x "${BROKEN_PARTHENON}/install.sh"
+use_settings "NODE_COUNT=2" "PARTHENON_DIR=${BROKEN_PARTHENON}"
 run_lab start
-check "Start with a wrong database password fails" lab_failed
+check "Start with a failing installer fails" lab_failed
 check "It names the failing node" lab_said "mm-app-2: FAILED"
 check "It shows the install log's tail" lab_said "Last 40 lines of .lab/logs/mm-app-2-install.log"
 check "No marker on the failed node" marker_absent 2
 use_settings "NODE_COUNT=2"
 PHASE_NOTE="recovering node 2"
 run_lab start
-check "Start with the right password recovers mm-app-2" lab_ok
+check "Start with the real installer recovers mm-app-2" lab_ok
 
 echo "== Growing to three nodes"
 use_settings "NODE_COUNT=3"

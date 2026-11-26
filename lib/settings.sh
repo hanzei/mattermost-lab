@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 
-RESET_REQUIRED_SETTINGS="MATTERMOST_VERSION MATTERMOST_SERVICE_ENVIRONMENT LAB_SUBNET MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT"
+RESET_REQUIRED_SETTINGS="MATTERMOST_VERSION MATTERMOST_SERVICE_ENVIRONMENT LAB_SUBNET MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT DB_PASSWORD GRAFANA_ADMIN_PASSWORD"
 
 load_settings() {
   # shellcheck source=/dev/null
@@ -41,13 +41,29 @@ is_int() { [[ "$1" =~ ^[0-9]+$ ]]; }
 
 state_file() { echo "${LAB_DIR}/.lab/state.env"; }
 
+# Postgres and Grafana take their passwords only when their data is first
+# created, so the state file records a checksum of each, never the value.
+state_value() {
+  case "$1" in
+    *PASSWORD) printf '%s' "${!1}" | cksum | cut -d' ' -f1 ;;
+    *) printf '%s' "${!1}" ;;
+  esac
+}
+
 check_state() {
-  local file name recorded changed=""
+  local file name recorded current changed=""
   file="$(state_file)"
   [[ -f "${file}" ]] || return 0
   for name in ${RESET_REQUIRED_SETTINGS}; do
+    # A lab recorded before this setting was tracked has no line for it.
+    grep -q "^${name}=" "${file}" || continue
     recorded="$(sed -n "s/^${name}=//p" "${file}")"
-    [[ "${recorded}" == "${!name}" ]] || changed="${changed}  ${name}: lab has ${recorded:-nothing}, settings say ${!name}\n"
+    current="$(state_value "${name}")"
+    [[ "${recorded}" == "${current}" ]] && continue
+    case "${name}" in
+      *PASSWORD) changed="${changed}  ${name} changed\n" ;;
+      *) changed="${changed}  ${name}: lab has ${recorded:-nothing}, settings say ${current}\n" ;;
+    esac
   done
   [[ -z "${changed}" ]] || die "These settings changed since the lab was created:\n${changed}Run ./lab reset first (it deletes the lab's data), or change them back."
 }
@@ -57,6 +73,6 @@ write_state() {
   file="$(state_file)"
   mkdir -p "$(dirname "${file}")"
   : > "${file}.tmp"
-  for name in ${RESET_REQUIRED_SETTINGS}; do echo "${name}=${!name}" >> "${file}.tmp"; done
+  for name in ${RESET_REQUIRED_SETTINGS}; do echo "${name}=$(state_value "${name}")" >> "${file}.tmp"; done
   mv "${file}.tmp" "${file}"
 }

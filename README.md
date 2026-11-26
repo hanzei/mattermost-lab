@@ -67,7 +67,7 @@ gitignored and wins over the example.
 | `PARTHENON_DIR` | empty | A local Parthenon checkout to use instead, e.g. to test a Parthenon change. |
 | `MATTERMOST_PORT`, `GRAFANA_PORT`, `PROMETHEUS_PORT` | 18065, 13000, 19090 | Bound to 127.0.0.1. Need `./lab reset` to change. |
 | `LAB_SUBNET` | 172.29.86.0/24 | Must not overlap another Docker network. Needs `./lab reset` to change. |
-| `DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD` | | Lab-local. |
+| `DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD` | | Lab-local. Postgres and Grafana take them only when their data is created, so they need `./lab reset` to change. |
 
 `./lab start` refuses to run when a setting that needs a reset has changed since
 the lab was created, and says so.
@@ -119,7 +119,7 @@ OrbStack), so the node image turns it off.
 Point `PARTHENON_DIR` in `lab.env` at your checkout. Each install copies it into
 the node, leaving out `.git`, `.venv`, `collections` and test output. Installed
 nodes aren't reinstalled; run `./lab reset` first, or delete a node's marker
-(`docker compose exec mm-app-2 rm /var/lib/golden-path/installed`) to reinstall
+(`docker exec golden-path-mm-app-2-1 rm /var/lib/golden-path/installed`) to reinstall
 just that node on the next start.
 
 ## Troubleshooting
@@ -135,7 +135,7 @@ just that node on the next start.
 - **Node Exporter shows the same numbers for every node.** node_exporter runs
   inside each node container, so it reports the whole Docker VM. The dashboard
   still lists every node.
-- **Getting into a node.** `docker compose -p golden-path exec mm-app-1 bash`, then
+- **Getting into a node.** `docker exec -it golden-path-mm-app-1-1 bash`, then
   `journalctl -u mattermost` or `/var/log/mattermost/mattermost.log`.
 
 ## Tests

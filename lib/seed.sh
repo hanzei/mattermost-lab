@@ -48,7 +48,7 @@ wait_for_nodes() {
     deadline=$(( $(date +%s) + 300 ))
     until in_first curl -fsS --max-time 5 -o /dev/null "http://${ip}:8065/api/v4/system/ping" 2>/dev/null; do
       (( $(date +%s) < deadline )) \
-        || die "$(node_name "${i}") didn't answer on ${ip}:8065 within 5 minutes. Look at its install log in .lab/logs/, or run: docker compose exec $(node_name "${i}") journalctl -u mattermost"
+        || die "$(node_name "${i}") didn't answer on ${ip}:8065 within 5 minutes. Look at its install log in .lab/logs/, or run: docker exec ${COMPOSE_PROJECT_NAME}-$(node_name "${i}")-1 journalctl -u mattermost"
       sleep 5
     done
   done

@@ -133,6 +133,17 @@ check "changed version: nothing started" test "$(count_lines "${CALLS}" ' up -d'
 
 new_lab
 add_license
+run_lab start
+check "first start: succeeds" test "${RC}" -eq 0
+check "first start: no password in the state file" test "$(count_lines "${LAB}/.lab/state.env" 'golden-path-db')" -eq 0
+echo "DB_PASSWORD=new-db-secret" >> "${LAB}/lab.env"
+run_lab start
+check "changed password: start fails" test "${RC}" -ne 0
+check "changed password: names the setting" contains "${OUT}" "DB_PASSWORD changed"
+check "changed password: doesn't print it" test "${OUT}" == "${OUT/new-db-secret/}"
+
+new_lab
+add_license
 seed_state 12.1.0
 printf 'NODE_COUNT=4\nMATTERMOST_VERSION=12.1.0\n' >> "${LAB}/lab.env"
 run_lab start

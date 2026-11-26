@@ -1,0 +1,9 @@
+# Local settings and secrets
+lab.env
+license/*
+!license/.gitkeep
+
+# Lab state: Mattermost's shared files, generated files and download caches
+data/
+.lab/
+.cache/

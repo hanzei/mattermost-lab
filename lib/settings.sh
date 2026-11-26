@@ -1,0 +1,64 @@
+# shellcheck shell=bash
+# Settings: defaults from lab.env.example, overridden by lab.env. The values a
+# lab was created with are recorded in .lab/state.env.
+
+# Settings that can't change on an existing lab without a reset.
+FIXED_SETTINGS="MATTERMOST_VERSION LAB_SUBNET MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT"
+
+load_settings() {
+  # shellcheck source=/dev/null
+  . "${LAB_DIR}/lab.env.example"
+  if [[ -f "${LAB_DIR}/lab.env" ]]; then
+    # shellcheck source=/dev/null
+    . "${LAB_DIR}/lab.env"
+  fi
+  validate_settings
+  LAB_SUBNET_PREFIX="${LAB_SUBNET%.0/24}"
+  export LAB_SUBNET_PREFIX DB_PASSWORD GRAFANA_ADMIN_PASSWORD MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT
+}
+
+validate_settings() {
+  if ! is_int "${NODE_COUNT}" || (( NODE_COUNT < 1 || NODE_COUNT > 50 )); then
+    die "NODE_COUNT must be a number from 1 to 50, not '${NODE_COUNT}'."
+  fi
+  [[ "${MATTERMOST_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || die "MATTERMOST_VERSION must look like 12.1.0, not '${MATTERMOST_VERSION}'."
+  local p
+  for p in MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT; do
+    if ! is_int "${!p}" || (( ${!p} < 1 || ${!p} > 65535 )); then
+      die "${p} must be a port number, not '${!p}'."
+    fi
+  done
+  if ! [[ "${LAB_SUBNET}" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.0/24$ ]] \
+     || (( BASH_REMATCH[1] > 255 || BASH_REMATCH[2] > 255 || BASH_REMATCH[3] > 255 )); then
+    die "LAB_SUBNET must be a /24 like 172.29.86.0/24, not '${LAB_SUBNET}'."
+  fi
+  [[ -z "${PARTHENON_DIR}" || -f "${PARTHENON_DIR}/install.sh" ]] \
+    || die "PARTHENON_DIR is set to '${PARTHENON_DIR}', but there is no install.sh there."
+  return 0
+}
+
+is_int() { [[ "$1" =~ ^[0-9]+$ ]]; }
+
+state_file() { echo "${LAB_DIR}/.lab/state.env"; }
+
+# Refuses to start when a fixed setting differs from what the lab was created with.
+check_state() {
+  local file name recorded changed=""
+  file="$(state_file)"
+  [[ -f "${file}" ]] || return 0
+  for name in ${FIXED_SETTINGS}; do
+    recorded="$(sed -n "s/^${name}=//p" "${file}")"
+    [[ "${recorded}" == "${!name}" ]] || changed="${changed}  ${name}: lab has ${recorded:-nothing}, settings say ${!name}\n"
+  done
+  [[ -z "${changed}" ]] || die "These settings changed since the lab was created:\n${changed}Run ./lab reset first (it deletes the lab's data), or change them back."
+}
+
+write_state() {
+  local name file
+  file="$(state_file)"
+  mkdir -p "$(dirname "${file}")"
+  : > "${file}.tmp"
+  for name in ${FIXED_SETTINGS}; do echo "${name}=${!name}" >> "${file}.tmp"; done
+  mv "${file}.tmp" "${file}"
+}

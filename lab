@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The golden path lab: a Mattermost HA cluster installed by Parthenon into
+# systemd containers, with the recommended observability stack.
+#
+#   ./lab start    create or start the lab, installing any new app nodes
+#   ./lab stop     stop every container, keeping all data
+#   ./lab reset    delete the lab's containers and data (downloads are kept)
+#   ./lab status   show containers, app node installs and URLs
+#
+# Settings live in lab.env (see lab.env.example). Needs only Docker with Compose v2.
+set -euo pipefail
+
+LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+say() { printf '==> %s\n' "$*"; }
+warn() { printf 'Warning: %s\n' "$*" >&2; }
+die() { printf 'Error: %b\n' "$*" >&2; exit 1; }
+
+# shellcheck source=lib/settings.sh
+. "${LAB_DIR}/lib/settings.sh"
+# shellcheck source=lib/preflight.sh
+. "${LAB_DIR}/lib/preflight.sh"
+# shellcheck source=lib/render.sh
+. "${LAB_DIR}/lib/render.sh"
+# shellcheck source=lib/lifecycle.sh
+. "${LAB_DIR}/lib/lifecycle.sh"
+
+usage() { sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+
+main() {
+  case "${1:-}" in
+    start) load_settings; cmd_start ;;
+    stop) load_settings; cmd_stop ;;
+    reset) load_settings; cmd_reset ;;
+    status) load_settings; cmd_status ;;
+    -h|--help|help) usage ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+
+main "$@"

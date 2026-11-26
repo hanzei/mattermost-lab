@@ -13,12 +13,11 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PYTHON_IMAGE="docker.io/library/python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e"
+# shellcheck source=lib/python_image.sh
+. "${REPO_DIR}/lib/python_image.sh"
 
-# mattermost/docs commit for the dashboards in source/samples/grafana-dashboards.
 DOCS_COMMIT=4d00011c221e24273d037d2ba761f8aec994deec
 
-# folder  source  id-or-file  revision  output file
 DASHBOARDS="
 mattermost grafana 15582 8 mattermost-performance-monitoring-v2.json
 mattermost grafana 15581 2 collapsed-reply-threads-performance.json
@@ -46,10 +45,9 @@ import os
 import re
 import urllib.request
 
-# The lab's data sources: plugin type -> fixed UID.
 UIDS = {"prometheus": "prometheus", "loki": "loki", "__expr__": "__expr__"}
 # Legacy dashboards name their data source instead of using an input.
-NAMES = {"prometheus": "prometheus", "loki": "loki"}
+NAMES = {k: v for k, v in UIDS.items() if k != "__expr__"}
 
 
 def fetch(source, ref, rev):

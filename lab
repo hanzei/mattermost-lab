@@ -15,6 +15,7 @@ LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 say() { printf '==> %s\n' "$*"; }
 warn() { printf 'Warning: %s\n' "$*" >&2; }
 die() { printf 'Error: %b\n' "$*" >&2; exit 1; }
+die_with_log() { tail -n 20 "$1" >&2; shift; die "$@"; }
 
 # shellcheck source=lib/settings.sh
 . "${LAB_DIR}/lib/settings.sh"

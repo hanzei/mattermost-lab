@@ -142,6 +142,10 @@ just that node on the next start.
 
 - `tests/lab_test.sh`: fast, no Docker. Preflight, generated files and dashboards.
 - `tests/e2e.sh`: the acceptance run against a real lab. Needs a license and
-  takes a long time; it installs nodes several times. Your `lab.env` is kept.
+  internet access, and takes about 30 minutes; it installs nodes several times.
+  Your `lab.env` is kept. Until Parthenon issue
+  [#55](https://github.com/mm-tomreeve/implement/issues/55) is fixed, the
+  "Mattermost logs from every node reach Loki" check can fail after a fresh
+  start, when a newly installed node logs nothing for a few minutes.
 - `shellcheck lab lib/*.sh scripts/*.sh tests/*.sh`
 - `scripts/fetch-dashboards.sh` refreshes the committed dashboards (maintainers).

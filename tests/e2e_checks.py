@@ -21,6 +21,7 @@ PROMETHEUS = "http://prometheus:9090"
 LOKI = "http://loki:3100"
 GRAFANA = "http://grafana:3000"
 GRAFANA_AUTH = "admin:" + os.environ.get("GRAFANA_ADMIN_PASSWORD", "admin")
+GRAFANA_HEADERS = {"Authorization": "Basic " + base64.b64encode(GRAFANA_AUTH.encode()).decode()}
 SYSADMIN = {"login_id": "sysadmin", "password": "Sys@dmin-sample1"}
 DASHBOARDS = "/repo/config/grafana/dashboards"
 
@@ -83,7 +84,9 @@ def first_channel(base, auth):
     return next(c for c in channels if c["type"] == "O")
 
 
-# --- checks ---------------------------------------------------------------------
+def node_url(ip):
+    return "http://%s:8065" % ip
+
 
 def check_prom_up(job, *instances):
     """Every named instance of the job has up == 1."""
@@ -130,17 +133,15 @@ def check_logs_per_node(service, *nodes):
 
 
 def check_grafana_datasources():
-    auth = {"Authorization": "Basic " + base64.b64encode(GRAFANA_AUTH.encode()).decode()}
-    _, _, sources = http("GET", GRAFANA + "/api/datasources", headers=auth)
+    _, _, sources = http("GET", GRAFANA + "/api/datasources", headers=GRAFANA_HEADERS)
     uids = sorted(s["uid"] for s in sources)
-    health = {u: http("GET", "%s/api/datasources/uid/%s/health" % (GRAFANA, u), headers=auth)[2].get("status")
+    health = {u: http("GET", "%s/api/datasources/uid/%s/health" % (GRAFANA, u), headers=GRAFANA_HEADERS)[2].get("status")
               for u in ("prometheus", "loki")}
     return uids == ["loki", "prometheus"] and set(health.values()) == {"OK"}, "uids %s, health %s" % (uids, health)
 
 
 def check_grafana_dashboards():
     """Grafana lists every committed dashboard."""
-    auth = {"Authorization": "Basic " + base64.b64encode(GRAFANA_AUTH.encode()).decode()}
     want = set()
     for folder in os.listdir(DASHBOARDS):
         for name in os.listdir(os.path.join(DASHBOARDS, folder)):
@@ -148,7 +149,7 @@ def check_grafana_dashboards():
                 want.add(json.load(f)["uid"])
 
     def attempt():
-        _, _, found = http("GET", GRAFANA + "/api/search?type=dash-db&limit=500", headers=auth)
+        _, _, found = http("GET", GRAFANA + "/api/search?type=dash-db&limit=500", headers=GRAFANA_HEADERS)
         missing = want - {d["uid"] for d in found}
         return not missing, "missing dashboards: %s" % sorted(missing) if missing else "%d dashboards" % len(want)
     return retry(attempt, seconds=60)
@@ -165,7 +166,6 @@ def check_dashboard_variable(path, variable, *expected):
     if not m:
         return False, "can't evaluate %r" % query
     selector, label = m.group(1), m.group(2)
-    # Other variables match anything.
     if selector:
         selector = re.sub(r'(\w+)\s*=~?\s*"\$\{?\w+\}?"', r'\1=~".+"', selector)
 
@@ -174,12 +174,12 @@ def check_dashboard_variable(path, variable, *expected):
             params = {"start": str(int((time.time() - 3600) * 1e9))}
             if selector:
                 params["query"] = selector
-            _, _, body = http("GET", "%s/loki/api/v1/label/%s/values?%s" % (LOKI, label, urllib.parse.urlencode(params)))
-            values = set(body.get("data") or [])
+            url = "%s/loki/api/v1/label/%s/values?%s" % (LOKI, label, urllib.parse.urlencode(params))
         else:
             params = {"match[]": selector} if selector else {}
-            _, _, body = http("GET", "%s/api/v1/label/%s/values?%s" % (PROMETHEUS, label, urllib.parse.urlencode(params)))
-            values = set(body.get("data") or [])
+            url = "%s/api/v1/label/%s/values?%s" % (PROMETHEUS, label, urllib.parse.urlencode(params))
+        _, _, body = http("GET", url)
+        values = set(body.get("data") or [])
         return all(e in values for e in expected), "%s offers %s" % (variable, sorted(values))
     return retry(attempt)
 
@@ -193,7 +193,7 @@ def check_login_through_nginx():
 
 def check_file_across_nodes(writer_ip, reader_ip):
     """A file uploaded through one node downloads byte for byte through another."""
-    up, down = "http://%s:8065" % writer_ip, "http://%s:8065" % reader_ip
+    up, down = node_url(writer_ip), node_url(reader_ip)
     auth = login(up)
     channel = first_channel(up, auth)
     content = os.urandom(64 * 1024)
@@ -215,14 +215,14 @@ def check_file_across_nodes(writer_ip, reader_ip):
 
 def check_config_editable(ip, value):
     """The config can be changed through the API, so the System Console isn't read-only."""
-    base = "http://%s:8065" % ip
+    base = node_url(ip)
     status, _, body = http("PUT", base + "/api/v4/config/patch",
                            {"ServiceSettings": {"EnableDeveloper": value == "true"}}, login(base))
     return status == 200, "config patch through %s: HTTP %s %s" % (ip, status, "" if status == 200 else body)
 
 
 def check_create_post(ip):
-    base = "http://%s:8065" % ip
+    base = node_url(ip)
     auth = login(base)
     channel = first_channel(base, auth)
     status, _, post = http("POST", base + "/api/v4/posts",
@@ -233,7 +233,7 @@ def check_create_post(ip):
 
 def check_post(ip, post_id, want):
     """The post exists (want=present) or doesn't (want=absent)."""
-    base = "http://%s:8065" % ip
+    base = node_url(ip)
     status, _, _ = http("GET", "%s/api/v4/posts/%s" % (base, post_id), headers=login(base))
     ok = status == 200 if want == "present" else status in (403, 404)
     return ok, "post %s: HTTP %s" % (post_id, status)

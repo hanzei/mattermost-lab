@@ -1,5 +1,4 @@
 # shellcheck shell=bash
-# start, stop, reset and status.
 
 COMPOSE_PROJECT_NAME=golden-path
 NODE_IMAGE=golden-path-node:local
@@ -20,7 +19,10 @@ node_services() {
   echo "${out# }"
 }
 
-# Phase timings, printed at the end of start.
+running_services() { compose ps --status running --services 2>/dev/null; }
+
+in_first() { compose exec -T "$(node_name 1)" "$@"; }
+
 PHASES=""
 phase_start() { PHASE_NAME="$1"; PHASE_T0=$(date +%s); say "$1"; }
 phase_end() { PHASES="${PHASES}$(printf '  %-34s %4ss' "${PHASE_NAME}" $(( $(date +%s) - PHASE_T0 )))\n"; }
@@ -44,11 +46,10 @@ cmd_start() {
   local log="${LAB_DIR}/.lab/logs/compose.log"
   # shellcheck disable=SC2086  # service lists are space-separated on purpose
   compose up -d --remove-orphans ${STOCK_SERVICES} > "${log}" 2>&1 \
-    || { tail -n 20 "${log}" >&2; die "Starting the stock services failed."; }
-  # Never recreate an app node: that would silently throw away its install.
+    || die_with_log "${log}" "Starting the stock services failed."
   # shellcheck disable=SC2046
   compose up -d --no-recreate $(node_services) >> "${log}" 2>&1 \
-    || { tail -n 20 "${log}" >&2; die "Starting the app nodes failed."; }
+    || die_with_log "${log}" "Starting the app nodes failed."
   # nginx reads its upstreams only at start or reload, and the node count may
   # have changed since it started.
   compose exec -T nginx nginx -s reload >> "${log}" 2>&1 || die "Reloading nginx failed."
@@ -81,11 +82,12 @@ cmd_reset() {
 cmd_status() {
   compose ps
   echo
-  local name
+  local name running
+  running=" $(running_services | tr '\n' ' ') "
   for name in $(node_services); do
     if is_installed "${name}"; then
       echo "${name}: installed"
-    elif compose ps --status running --services 2>/dev/null | grep -qx "${name}"; then
+    elif [[ "${running}" == *" ${name} "* ]]; then
       echo "${name}: running, not installed"
     else
       echo "${name}: not running"

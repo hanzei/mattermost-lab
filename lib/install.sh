@@ -4,8 +4,6 @@
 # migrations and seeds the config in the database, and nodes starting together
 # against an empty config store race. The rest then install in parallel.
 
-# Written inside a node once install.sh has succeeded there. A recreated
-# container doesn't have it, so it gets installed again.
 INSTALLED_MARKER=/var/lib/golden-path/installed
 SHARED_DIR=/var/opt/mattermost/data
 
@@ -40,27 +38,40 @@ wait_for_systemd() {
 
 as_mattermost() { local node="$1"; shift; compose exec -T -u 2000:2000 "${node}" "$@"; }
 
-# Every node must be able to read, write and delete in the one shared data
-# directory as the mattermost user before Mattermost goes in.
+probe_file() { echo "${SHARED_DIR}/.lab-probe-$(node_name "$1")"; }
+
+# Each node writes a file, every node reads them all back, and each file is
+# deleted by the next node: about three calls per node.
 probe_shared_dir() {
-  local first i j next writer file
-  first="$(node_name 1)"
-  if ! compose exec -T "${first}" chown 2000:2000 "${SHARED_DIR}" >/dev/null \
-     || ! compose exec -T "${first}" chmod 0750 "${SHARED_DIR}" >/dev/null; then
-    die "Root on ${first} can't chown the shared data directory (./data)."
+  local i j reader writer files=() got line
+  if ! in_first chown 2000:2000 "${SHARED_DIR}" >/dev/null \
+     || ! in_first chmod 0750 "${SHARED_DIR}" >/dev/null; then
+    die "Root on $(node_name 1) can't chown the shared data directory (./data)."
   fi
   for (( i = 1; i <= NODE_COUNT; i++ )); do
     writer="$(node_name "${i}")"
-    file="${SHARED_DIR}/.lab-probe-${writer}"
-    as_mattermost "${writer}" sh -c "echo ${writer} > ${file}" \
+    files+=("$(probe_file "${i}")")
+    as_mattermost "${writer}" sh -c "echo ${writer} > $(probe_file "${i}")" \
       || die "${writer} can't write to the shared data directory (./data) as the mattermost user."
-    for (( j = 1; j <= NODE_COUNT; j++ )); do
-      [[ "$(as_mattermost "$(node_name "${j}")" cat "${file}" 2>/dev/null)" == "${writer}" ]] \
-        || die "$(node_name "${j}") can't read a file ${writer} wrote to the shared data directory (./data)."
-    done
-    next="$(node_name $(( i % NODE_COUNT + 1 )))"
-    as_mattermost "${next}" rm "${file}" \
-      || die "${next} can't delete a file ${writer} wrote to the shared data directory (./data)."
+  done
+  for (( j = 1; j <= NODE_COUNT; j++ )); do
+    reader="$(node_name "${j}")"
+    # One line per file, in order; an unreadable file gives an empty line.
+    # shellcheck disable=SC2016  # expanded by sh in the node
+    got="$(as_mattermost "${reader}" sh -c 'for f; do echo "$(cat "$f" 2>/dev/null)"; done' sh "${files[@]}" || true)"
+    i=0
+    while IFS= read -r line; do
+      i=$(( i + 1 ))
+      [[ "${line}" == "$(node_name "${i}")" ]] \
+        || die "${reader} can't read a file $(node_name "${i}") wrote to the shared data directory (./data)."
+    done <<< "${got}"
+    (( i == NODE_COUNT )) \
+      || die "${reader} can't read a file $(node_name $(( i + 1 ))) wrote to the shared data directory (./data)."
+  done
+  for (( i = 1; i <= NODE_COUNT; i++ )); do
+    reader="$(node_name $(( i % NODE_COUNT + 1 )))"
+    as_mattermost "${reader}" rm "$(probe_file "${i}")" \
+      || die "${reader} can't delete a file $(node_name "${i}") wrote to the shared data directory (./data)."
   done
 }
 
@@ -80,7 +91,6 @@ install_nodes() {
   done
   (( ${#pending[@]} > 0 )) || return 0
 
-  # Node 1 alone first, if it needs installing.
   if [[ "${pending[0]}" == 1 ]]; then
     install_node 1 || { report_failure "$(node_name 1)"; die "Installing $(node_name 1) failed; the other nodes need it first."; }
     pending=("${pending[@]:1}")
@@ -128,7 +138,6 @@ report_failure() {
   tail -n 40 "${LAB_DIR}/.lab/logs/${node}-install.log" | sed 's/^/      /' >&2
 }
 
-# The answer file for node $1: every other node is a cluster peer.
 render_answers() {
   local i peers="" sep=""
   for (( i = 1; i <= NODE_COUNT; i++ )); do
@@ -139,7 +148,7 @@ render_answers() {
   sed -e "s|@LAB_SUBNET@|$(sed_escape "${LAB_SUBNET}")|" \
       -e "s|@MATTERMOST_VERSION@|$(sed_escape "${MATTERMOST_VERSION}")|" \
       -e "s|@MATTERMOST_PORT@|$(sed_escape "${MATTERMOST_PORT}")|" \
-      -e "s|@LICENSE_FILE@|$(sed_escape "${LICENSE_FILE}")|" \
+      -e "s|@LICENSE_FILE@|$(sed_escape "$(license_file)")|" \
       -e "s|@DB_PASSWORD@|$(sed_escape "${DB_PASSWORD}")|" \
       -e "s|@PEERS@|${peers}|" \
       "${LAB_DIR}/config/parthenon/answers.yml.tmpl"

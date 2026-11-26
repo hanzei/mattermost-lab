@@ -1,24 +1,24 @@
 # shellcheck shell=bash
-# Generates the per-node files from the node count: the app node services for
-# Compose, Prometheus targets and the nginx upstreams. Files are replaced in
-# place, never their directories, because nginx and Prometheus bind-mount the
-# directories.
+# Files are replaced in place, never their directories, because nginx and
+# Prometheus bind-mount the directories.
 
 node_name() { echo "mm-app-$1"; }
 node_ip() { echo "${LAB_SUBNET_PREFIX}.$(( 100 + $1 ))"; }
 
 render_files() {
   mkdir -p "${LAB_DIR}/.lab/nginx" "${LAB_DIR}/.lab/prometheus/targets"
-  render_compose_nodes > "${LAB_DIR}/.lab/compose.nodes.yml.tmp"
-  render_nginx_upstreams > "${LAB_DIR}/.lab/nginx/upstreams.conf.tmp"
-  render_targets 8067 > "${LAB_DIR}/.lab/prometheus/targets/mattermost.json.tmp"
-  render_targets 9100 > "${LAB_DIR}/.lab/prometheus/targets/node.json.tmp"
-  render_targets 8888 > "${LAB_DIR}/.lab/prometheus/targets/otelcol.json.tmp"
-  local f
-  for f in compose.nodes.yml nginx/upstreams.conf prometheus/targets/mattermost.json \
-           prometheus/targets/node.json prometheus/targets/otelcol.json; do
-    mv "${LAB_DIR}/.lab/${f}.tmp" "${LAB_DIR}/.lab/${f}"
-  done
+  write_file compose.nodes.yml render_compose_nodes
+  write_file nginx/upstreams.conf render_nginx_upstreams
+  write_file prometheus/targets/mattermost.json render_targets 8067
+  write_file prometheus/targets/node.json render_targets 9100
+  write_file prometheus/targets/otelcol.json render_targets 8888
+}
+
+# Writes the output of the command after the path to .lab/<path>.
+write_file() {
+  local dest="${LAB_DIR}/.lab/$1"
+  shift
+  "$@" > "${dest}.tmp" && mv "${dest}.tmp" "${dest}"
 }
 
 render_compose_nodes() {
@@ -67,7 +67,6 @@ render_nginx_upstreams() {
   echo "}"
 }
 
-# file_sd targets: one entry per node, labelled with the node's name.
 render_targets() {
   local port="$1" i sep=""
   echo "["

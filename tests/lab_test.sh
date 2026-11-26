@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Fast tests for ./lab's preflight checks and generated files. No Docker needed:
-# each test runs a copy of the lab with a fake `docker` on PATH that records
-# every call and answers like a healthy Docker would.
-#
-#   tests/lab_test.sh
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +7,14 @@ trap 'rm -rf "${WORK}"' EXIT
 PASS=0
 FAIL=0
 
-# A fresh copy of the lab in its own directory, with a fake docker.
+# Prints N distinct free ports on 127.0.0.1.
+free_ports() {
+  python3 -c 'import socket, sys
+socks = [socket.socket() for _ in range(int(sys.argv[1]))]
+for s in socks: s.bind(("127.0.0.1", 0))
+print(*(s.getsockname()[1] for s in socks))' "$1"
+}
+
 new_lab() {
   LAB="${WORK}/lab-$((PASS + FAIL))"
   mkdir -p "${LAB}/images/node" "${LAB}/license" "${LAB}/bin"
@@ -20,7 +22,6 @@ new_lab() {
   cp "${REPO_DIR}/images/node/Dockerfile" "${LAB}/images/node/"
   CALLS="${LAB}/docker-calls"
   : > "${CALLS}"
-  # FAKE_NETWORKS: "name subnet" lines that `docker network inspect` reports.
   cat > "${LAB}/bin/docker" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "${CALLS}"
@@ -31,26 +32,19 @@ case "\$*" in
   "network inspect"*) printf '%b' "\${FAKE_NETWORKS:-bridge 172.17.0.0/16\n}" ;;
   *"systemctl is-system-running") echo running ;;
   *"/api/v4/users/username/sysadmin") echo '{"username":"sysadmin"}' ;;
-  *" cat /var/opt/mattermost/data/.lab-probe-"*) last="\${@: -1}"; echo "\${last##*.lab-probe-}" ;;
+  *"for f; do"*) for a in "\$@"; do case "\${a}" in *.lab-probe-*) echo "\${a##*.lab-probe-}" ;; esac; done ;;
 esac
 exit 0
 EOF
   chmod +x "${LAB}/bin/docker"
-  # A stand-in Parthenon checkout, so nothing is downloaded. Every node already
-  # carries its install marker as far as the fake docker is concerned.
   mkdir -p "${LAB}/parthenon"
   touch "${LAB}/parthenon/install.sh"
-  # Free host ports, so a lab running on this machine doesn't get in the way.
-  read -r MM_PORT GF_PORT PROM_PORT < <(python3 -c 'import socket
-socks = [socket.socket() for _ in range(3)]
-for s in socks: s.bind(("127.0.0.1", 0))
-print(*(s.getsockname()[1] for s in socks))')
+  read -r MM_PORT GF_PORT PROM_PORT < <(free_ports 3)
   printf 'PARTHENON_DIR=%s\nMATTERMOST_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\n' \
     "${LAB}/parthenon" "${MM_PORT}" "${GF_PORT}" "${PROM_PORT}" > "${LAB}/lab.env"
 }
 
-# What the lab records for the fixed settings, with the given version.
-write_state() {
+seed_state() {
   mkdir -p "${LAB}/.lab"
   printf 'MATTERMOST_VERSION=%s\nMATTERMOST_SERVICE_ENVIRONMENT=production\nLAB_SUBNET=172.29.86.0/24\nMATTERMOST_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\n' \
     "$1" "${MM_PORT}" "${GF_PORT}" "${PROM_PORT}" > "${LAB}/.lab/state.env"
@@ -58,7 +52,6 @@ write_state() {
 
 add_license() { echo "license" > "${LAB}/license/${1:-mattermost.mattermost-license}"; }
 
-# Runs ./lab in the current test lab; output in OUT, exit status in RC.
 run_lab() {
   set +e
   OUT="$(cd "${LAB}" && PATH="${LAB}/bin:${PATH}" ./lab "$@" 2>&1)"
@@ -79,8 +72,6 @@ contains() { [[ "$1" == *"$2"* ]]; }
 count_lines() { grep -c -- "$2" "$1" || true; }
 valid_json() { python3 -m json.tool "$1" >/dev/null; }
 
-# --- license -----------------------------------------------------------------
-
 new_lab
 run_lab start
 check "no license: start fails" test "${RC}" -ne 0
@@ -95,11 +86,9 @@ check "two licenses: start fails" test "${RC}" -ne 0
 check "two licenses: lists the first" contains "${OUT}" "one.mattermost-license"
 check "two licenses: lists the second" contains "${OUT}" "two.mattermost-license"
 
-# --- rendering -----------------------------------------------------------------
-
 new_lab
 add_license
-echo "NODE_COUNT=3" >> "${LAB}/lab.env"
+printf 'NODE_COUNT=3\nMATTERMOST_VERSION=12.1.0\n' >> "${LAB}/lab.env"
 run_lab start
 check "three nodes: start succeeds" test "${RC}" -eq 0
 nodes="${LAB}/.lab/compose.nodes.yml"
@@ -107,13 +96,14 @@ check "three nodes: three node services" test "$(count_lines "${nodes}" '^  mm-a
 check "three nodes: consecutive static addresses" \
   test "$(grep 'ipv4_address' "${nodes}" | awk '{print $2}' | tr '\n' ' ')" == "172.29.86.101 172.29.86.102 172.29.86.103 "
 check "three nodes: hostnames match service names" test "$(count_lines "${nodes}" 'hostname: mm-app-[123]$')" -eq 3
-for job in mattermost node otelcol; do
+for target in mattermost:8067 node:9100 otelcol:8888; do
+  job="${target%%:*}"
   t="${LAB}/.lab/prometheus/targets/${job}.json"
   check "three nodes: ${job} targets are valid JSON" valid_json "${t}"
   check "three nodes: ${job} targets name mm-app-1..3" \
     test "$(python3 -c 'import json,sys; print(" ".join(t["labels"]["instance"] for t in json.load(open(sys.argv[1]))))' "${t}")" == "mm-app-1 mm-app-2 mm-app-3"
+  check "three nodes: ${job} targets use port ${target#*:}" grep -q "\"172.29.86.103:${target#*:}\"" "${t}"
 done
-check "three nodes: mattermost targets use the metrics port" grep -q '"172.29.86.103:8067"' "${LAB}/.lab/prometheus/targets/mattermost.json"
 up="${LAB}/.lab/nginx/upstreams.conf"
 check "three nodes: nginx has three upstream servers" test "$(count_lines "${up}" '^    server 172.29.86.10[123]:8065 max_fails=0;$')" -eq 3
 check "three nodes: nginx maps each address to its node" \
@@ -131,11 +121,9 @@ check "one node: one node service" test "$(count_lines "${LAB}/.lab/compose.node
 check "one node: one upstream server" test "$(count_lines "${LAB}/.lab/nginx/upstreams.conf" '^    server ')" -eq 1
 check "one node: targets are valid JSON" valid_json "${LAB}/.lab/prometheus/targets/node.json"
 
-# --- settings against the recorded state -------------------------------------
-
 new_lab
 add_license
-write_state 11.11.4
+seed_state 11.11.4
 echo "MATTERMOST_VERSION=12.1.0" >> "${LAB}/lab.env"
 run_lab start
 check "changed version: start fails" test "${RC}" -ne 0
@@ -145,17 +133,15 @@ check "changed version: nothing started" test "$(count_lines "${CALLS}" ' up -d'
 
 new_lab
 add_license
-write_state 12.1.0
-echo "NODE_COUNT=4" >> "${LAB}/lab.env"
+seed_state 12.1.0
+printf 'NODE_COUNT=4\nMATTERMOST_VERSION=12.1.0\n' >> "${LAB}/lab.env"
 run_lab start
 check "changed node count: start succeeds" test "${RC}" -eq 0
 check "changed node count: four node services" test "$(count_lines "${LAB}/.lab/compose.nodes.yml" '^  mm-app-[0-9]*:$')" -eq 4
 
-# --- ports and subnet ------------------------------------------------------------
-
 new_lab
 add_license
-port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+port="$(free_ports 1)"
 python3 -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); time.sleep(30)' "${port}" &
 listener=$!
 sleep 1
@@ -182,10 +168,6 @@ run_lab start
 unset FAKE_NETWORKS
 check "own and neighbouring subnets: start succeeds" test "${RC}" -eq 0
 
-# --- dashboards --------------------------------------------------------------------
-
-# Every data source reference is one of the lab's fixed UIDs, Grafana's own,
-# or a dashboard variable; no import placeholder is left.
 cat > "${WORK}/dashboard_refs.py" <<'PY'
 import json, sys
 allowed = {"prometheus", "loki", "grafana", "-- Grafana --", "__expr__"}

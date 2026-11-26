@@ -1,9 +1,6 @@
 # shellcheck shell=bash
-# Settings: defaults from lab.env.example, overridden by lab.env. The values a
-# lab was created with are recorded in .lab/state.env.
 
-# Settings that can't change on an existing lab without a reset.
-FIXED_SETTINGS="MATTERMOST_VERSION MATTERMOST_SERVICE_ENVIRONMENT LAB_SUBNET MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT"
+RESET_REQUIRED_SETTINGS="MATTERMOST_VERSION MATTERMOST_SERVICE_ENVIRONMENT LAB_SUBNET MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT"
 
 load_settings() {
   # shellcheck source=/dev/null
@@ -44,12 +41,11 @@ is_int() { [[ "$1" =~ ^[0-9]+$ ]]; }
 
 state_file() { echo "${LAB_DIR}/.lab/state.env"; }
 
-# Refuses to start when a fixed setting differs from what the lab was created with.
 check_state() {
   local file name recorded changed=""
   file="$(state_file)"
   [[ -f "${file}" ]] || return 0
-  for name in ${FIXED_SETTINGS}; do
+  for name in ${RESET_REQUIRED_SETTINGS}; do
     recorded="$(sed -n "s/^${name}=//p" "${file}")"
     [[ "${recorded}" == "${!name}" ]] || changed="${changed}  ${name}: lab has ${recorded:-nothing}, settings say ${!name}\n"
   done
@@ -61,6 +57,6 @@ write_state() {
   file="$(state_file)"
   mkdir -p "$(dirname "${file}")"
   : > "${file}.tmp"
-  for name in ${FIXED_SETTINGS}; do echo "${name}=${!name}" >> "${file}.tmp"; done
+  for name in ${RESET_REQUIRED_SETTINGS}; do echo "${name}=${!name}" >> "${file}.tmp"; done
   mv "${file}.tmp" "${file}"
 }

@@ -1,6 +1,4 @@
 # shellcheck shell=bash
-# Where Parthenon comes from: a local checkout in PARTHENON_DIR, or the pinned
-# PARTHENON_REF downloaded once into .cache/parthenon/<ref>/.
 
 parthenon_dir() {
   if [[ -n "${PARTHENON_DIR}" ]]; then
@@ -20,7 +18,6 @@ fetch_parthenon() {
   tmp="${dest}.download"
   rm -rf "${tmp}"
   mkdir -p "${tmp}"
-  # A throwaway container does the download, so the host needs no curl.
   docker run --rm --platform linux/amd64 -v "${tmp}:/out" "$(node_base_image)" sh -c \
     "curl -fsSL 'https://codeload.github.com/${PARTHENON_REPO}/tar.gz/${PARTHENON_REF}' | tar -xz -C /out --strip-components=1" \
     || die "Downloading Parthenon ${PARTHENON_REPO}@${PARTHENON_REF} failed."
@@ -28,8 +25,6 @@ fetch_parthenon() {
   mv "${tmp}" "${dest}"
 }
 
-# Copies Parthenon into a node at /opt/parthenon, with the collection baked
-# into the node image, leaving out anything a local checkout built for itself.
 copy_parthenon_to() {
   local node="$1"
   compose exec -T "${node}" rm -rf /opt/parthenon || return 1

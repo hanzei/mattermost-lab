@@ -1,6 +1,4 @@
 # shellcheck shell=bash
-# After the installs: wait for every node, seed sample data, confirm the
-# cluster, then start the steady load.
 
 LOCAL_SOCKET=/var/tmp/mattermost_local.socket
 MMCTL=/opt/mattermost/bin/mmctl
@@ -26,7 +24,7 @@ finish_start() {
 start_load() {
   local log="${LAB_DIR}/.lab/logs/loadtest.log"
   compose build --quiet loadtest > "${log}" 2>&1 \
-    || { tail -n 20 "${log}" >&2; die "Building the load generator failed (log: .lab/logs/loadtest.log)."; }
+    || die_with_log "${log}" "Building the load generator failed (log: .lab/logs/loadtest.log)."
   # Creates the load's users, teams and channels; it does nothing once they exist.
   # It talks to node 1 alone, not through nginx: a user who joins a team on one
   # node while the other caches their session can stay locked out of that team
@@ -36,15 +34,11 @@ start_load() {
   compose run --rm --no-deps --entrypoint sh loadtest -c \
     "sed -e 's#http://nginx#http://${node1}:8065#' -e 's#ws://nginx#ws://${node1}:8065#' /etc/loadtest/config.json > /tmp/init.json && exec ltagent init -c /tmp/init.json" \
     >> "${log}" 2>&1 \
-    || { tail -n 20 "${log}" >&2; die "Preparing the load failed (log: .lab/logs/loadtest.log)."; }
+    || die_with_log "${log}" "Preparing the load failed (log: .lab/logs/loadtest.log)."
   compose up -d loadtest >> "${log}" 2>&1 \
-    || { tail -n 20 "${log}" >&2; die "Starting the load generator failed (log: .lab/logs/loadtest.log)."; }
+    || die_with_log "${log}" "Starting the load generator failed (log: .lab/logs/loadtest.log)."
 }
 
-# Runs a command in node 1.
-in_first() { compose exec -T "$(node_name 1)" "$@"; }
-
-# GET on Mattermost's local-mode API in node 1; prints the body.
 local_api() { in_first curl -sS --max-time 10 --unix-socket "${LOCAL_SOCKET}" "http://localhost$1"; }
 
 wait_for_nodes() {
@@ -60,7 +54,6 @@ wait_for_nodes() {
   done
 }
 
-# Sample data is seeded once per database: skipped when sysadmin exists.
 seed_sample_data() {
   if local_api /api/v4/users/username/sysadmin 2>/dev/null | grep -q '"username":"sysadmin"'; then
     echo "    sample data already there"
@@ -68,7 +61,7 @@ seed_sample_data() {
   fi
   local log="${LAB_DIR}/.lab/logs/sampledata.log"
   in_first bash -c "cd /tmp && MMCTL_LOCAL_SOCKET_PATH=${LOCAL_SOCKET} ${MMCTL} --local sampledata --guests 0" > "${log}" 2>&1 \
-    || { tail -n 20 "${log}" >&2; die "Generating sample data failed (log: .lab/logs/sampledata.log)."; }
+    || die_with_log "${log}" "Generating sample data failed (log: .lab/logs/sampledata.log)."
   # mmctl only queues the import; wait for the job to finish.
   local status="" deadline
   deadline=$(( $(date +%s) + 600 ))

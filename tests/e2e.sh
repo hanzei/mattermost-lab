@@ -1,38 +1,29 @@
 #!/usr/bin/env bash
-# Acceptance run against a real lab. Needs Docker, a license in license/ and
-# internet access; takes a long time, since it installs nodes several times.
-#
-#   tests/e2e.sh
-#
-# It resets the lab, starts two nodes and checks the install, the cluster, the
-# observability stack, shared files, editable config and the load. Then it
-# stops and starts (data kept), retries an interrupted install, refuses a
-# second installer, reports a failed install, grows to three nodes, and finally
-# resets and starts three nodes fresh. It ends with a pass/fail table and the
-# lab left running.
-#
-# Your lab.env is kept: each phase layers its settings on a copy, and the
-# original is put back at exit.
 set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PYTHON_IMAGE="docker.io/library/python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e"
-PROJECT=golden-path
+LAB_DIR="${REPO_DIR}"
+die() { printf 'Error: %b\n' "$*" >&2; exit 1; }
+# shellcheck source=lib/settings.sh
+. "${LAB_DIR}/lib/settings.sh"
+# shellcheck source=lib/render.sh
+. "${LAB_DIR}/lib/render.sh"
+# shellcheck source=lib/lifecycle.sh
+. "${LAB_DIR}/lib/lifecycle.sh"
+# shellcheck source=lib/install.sh
+. "${LAB_DIR}/lib/install.sh"
+# shellcheck source=lib/seed.sh
+. "${LAB_DIR}/lib/seed.sh"
+# shellcheck source=lib/python_image.sh
+. "${LAB_DIR}/lib/python_image.sh"
 LOG_DIR="${REPO_DIR}/.lab/e2e"
 mkdir -p "${LOG_DIR}"
-
-# --- lab.env handling --------------------------------------------------------------
 
 USER_ENV="${LOG_DIR}/lab.env.user"
 if [[ -f "${REPO_DIR}/lab.env" ]]; then cp "${REPO_DIR}/lab.env" "${USER_ENV}"; else : > "${USER_ENV}"; fi
 restore_env() { cp "${USER_ENV}" "${REPO_DIR}/lab.env"; [[ -s "${USER_ENV}" ]] || rm -f "${REPO_DIR}/lab.env"; }
 trap restore_env EXIT
-# The user's settings plus the given overrides.
-use_settings() { { cat "${USER_ENV}"; printf '%s\n' "$@"; } > "${REPO_DIR}/lab.env"; }
-# shellcheck disable=SC1091  # the lab's own settings files
-setting() { (set -a; . "${REPO_DIR}/lab.env.example"; . "${REPO_DIR}/lab.env"; eval "echo \"\${$1}\""); }
-
-# --- results --------------------------------------------------------------------------
+use_settings() { { cat "${USER_ENV}"; printf '%s\n' "$@"; } > "${REPO_DIR}/lab.env"; load_settings; }
 
 RESULTS=()
 FAILED=0
@@ -51,7 +42,6 @@ check() {
   fi
 }
 
-# Runs ./lab, keeping its output in LAB_OUT and its log under .lab/e2e/.
 LAB_RUN=0
 run_lab() {
   LAB_RUN=$((LAB_RUN + 1))
@@ -62,7 +52,7 @@ run_lab() {
   LAB_OUT="$(cat "${log}")"
   local up
   up="$(sed -n 's/^==> Lab is up after \([0-9]*\)s.*/\1/p' "${log}")"
-  [[ -n "${up}" ]] && TIMINGS+=("start #${LAB_RUN} ($(setting NODE_COUNT) nodes, ${2:-}${PHASE_NOTE:-}): ${up}s")
+  [[ -n "${up}" ]] && TIMINGS+=("start #${LAB_RUN} (${NODE_COUNT} nodes, ${2:-}${PHASE_NOTE:-}): ${up}s")
   return 0
 }
 lab_ok() { [[ "${LAB_RC}" -eq 0 ]] || { echo "${LAB_OUT}" | tail -n 20; return 1; }; }
@@ -71,16 +61,12 @@ lab_said() { [[ "${LAB_OUT}" == *"$1"* ]] || { echo "output lacks: $1"; return 1
 lab_said_all() { local s; for s in "$@"; do lab_said "${s}" || return 1; done; }
 lab_didnt_say() { [[ "${LAB_OUT}" != *"$1"* ]] || { echo "output has: $1"; return 1; }; }
 
-# --- helpers ----------------------------------------------------------------------------
-
-node_ip() { echo "$(setting LAB_SUBNET | sed 's/\.0\/24$//').$((100 + $1))"; }
-in_node() { local n="$1"; shift; docker exec -i "${PROJECT}-mm-app-${n}-1" "$@"; }
+in_node() { local n="$1"; shift; docker exec -i "${COMPOSE_PROJECT_NAME}-$(node_name "${n}")-1" "$@"; }
 http_check() {
-  docker run --rm -i --network "${PROJECT}_lab" -e "GRAFANA_ADMIN_PASSWORD=$(setting GRAFANA_ADMIN_PASSWORD)" \
+  docker run --rm -i --network "${COMPOSE_PROJECT_NAME}_lab" -e "GRAFANA_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}" \
     -v "${REPO_DIR}:/repo:ro" "${PYTHON_IMAGE}" python3 /repo/tests/e2e_checks.py "$@"
 }
-psql_lab() { docker exec -i "${PROJECT}-postgres-1" psql -U mmuser -d mattermost -tAc "$1"; }
-nodes_list() { local i out=""; for (( i = 1; i <= $1; i++ )); do out="${out} mm-app-${i}"; done; echo "${out# }"; }
+psql_lab() { docker exec -i "${COMPOSE_PROJECT_NAME}-postgres-1" psql -U mmuser -d mattermost -tAc "$1"; }
 
 systemd_ok() {
   local state failed
@@ -90,7 +76,7 @@ systemd_ok() {
   [[ "${state}" == running || ( "${state}" == degraded && -z "${failed}" ) ]]
 }
 units_active() { in_node "$1" systemctl is-active mattermost node_exporter otelcol; }
-marker_present() { in_node "$1" test -f /var/lib/golden-path/installed; }
+marker_present() { in_node "$1" test -f "${INSTALLED_MARKER}"; }
 marker_absent() { ! marker_present "$1"; }
 one_active_config() { [[ "$(psql_lab 'SELECT count(*) FROM configurations WHERE active')" == 1 ]]; }
 one_tarball() {
@@ -99,7 +85,7 @@ one_tarball() {
   echo "${n} Mattermost tarball(s) in .cache/artifacts"
   [[ "${n}" == 1 ]]
 }
-config_value_on() { [[ "$(in_node "$1" env MMCTL_LOCAL_SOCKET_PATH=/var/tmp/mattermost_local.socket /opt/mattermost/bin/mmctl --local config get "$2")" == "$3" ]]; }
+config_value_on() { [[ "$(in_node "$1" env "MMCTL_LOCAL_SOCKET_PATH=${LOCAL_SOCKET}" "${MMCTL}" --local config get "$2")" == "$3" ]]; }
 post_count() { psql_lab 'SELECT count(*) FROM posts'; }
 cluster_reports_missing() {
   local out deadline=$(( $(date +%s) + 180 ))
@@ -115,8 +101,8 @@ cluster_reports_missing() {
 }
 load_quiet() {
   local errors
-  docker ps --filter "name=${PROJECT}-loadtest-1" --filter status=running --format '{{.Names}}' | grep -q loadtest || { echo "load container not running"; return 1; }
-  errors="$(docker logs --since 5m "${PROJECT}-loadtest-1" 2>&1 | grep -ciE '401|unauthorized|429|too many requests' || true)"
+  docker ps --filter "name=${COMPOSE_PROJECT_NAME}-loadtest-1" --filter status=running --format '{{.Names}}' | grep -q loadtest || { echo "load container not running"; return 1; }
+  errors="$(docker logs --since 5m "${COMPOSE_PROJECT_NAME}-loadtest-1" 2>&1 | grep -ciE '401|unauthorized|429|too many requests' || true)"
   echo "${errors} auth or rate-limit errors in the last 5 minutes"
   (( errors < 5 ))
 }
@@ -128,11 +114,15 @@ stock_services_scraped() {
 node1_before_node2() {
   awk '/mm-app-1: installed/ {a = NR} /mm-app-2: installing/ {b = NR} END {exit !(a && b && a < b)}' <<< "${LAB_OUT}"
 }
-file_was_removed() { [[ -n "$1" ]] || { echo "the uploaded file was never found under data/"; return 1; }; [[ ! -e "$1" ]]; }
+file_was_removed() {
+  [[ -n "$1" ]] || { echo "the upload check gave no file id"; return 1; }
+  [[ -n "$2" ]] || { echo "the uploaded file was never found under data/"; return 1; }
+  [[ ! -e "$2" ]]
+}
 
 observability_checks() {
-  local count="$1" nodes
-  nodes="$(nodes_list "${count}")"
+  local nodes
+  nodes="$(node_services)"
   # shellcheck disable=SC2086
   {
     check "Prometheus scrapes Mattermost on every node" http_check prom-up mattermost ${nodes}
@@ -146,8 +136,6 @@ observability_checks() {
     check "Loki logs dashboard offers every node" http_check dashboard-variable mattermost/mattermost-loki-logs.json service_instance_id ${nodes}
   }
 }
-
-# --- the run ------------------------------------------------------------------------------
 
 echo "== Fresh start with two nodes"
 use_settings "NODE_COUNT=2"
@@ -169,7 +157,7 @@ check "Grafana lists every committed dashboard" http_check grafana-dashboards
 psql_lab 'SELECT 1/0' >/dev/null 2>&1
 check "Postgres errors appear in Loki" http_check loki '{service_name="postgresql"}' 'division by zero'
 check "nginx access lines in Loki name the app node" http_check loki '{service_name="nginx", upstream_node=~"mm-app-.+"}' '"upstream_node":"mm-app-'
-observability_checks 2
+observability_checks
 check "Websocket traffic on at least one node" http_check websocket-traffic
 check "The load runs without auth or rate-limit errors" load_quiet
 
@@ -201,17 +189,17 @@ check "The post made before the stop is still there" http_check post "$(node_ip 
 check "Post count unchanged by the restart" test "$(post_count)" == "${POSTS_BEFORE}"
 
 echo "== An interrupted install is retried on the next start"
-in_node 2 rm -f /var/lib/golden-path/installed
+in_node 2 rm -f "${INSTALLED_MARKER}"
 PHASE_NOTE="node 2 unmarked"
 run_lab start
 check "Start retries only mm-app-2" lab_said_all "mm-app-1: already installed" "mm-app-2: installing"
 check "mm-app-2 marked installed again" marker_present 2
 
 echo "== A second installer isn't started"
-in_node 2 rm -f /var/lib/golden-path/installed
+in_node 2 rm -f "${INSTALLED_MARKER}"
 # A stand-in installer. Not plain sleep: EL9's sleep re-executes itself through
 # coreutils and loses the name.
-docker exec -d "${PROJECT}-mm-app-2-1" bash -c 'exec -a install.sh bash -c "sleep 600; true"'
+docker exec -d "${COMPOSE_PROJECT_NAME}-mm-app-2-1" bash -c 'exec -a install.sh bash -c "sleep 600; true"'
 run_lab start
 check "Start fails while an installer runs" lab_failed
 check "It says an install is already running" lab_said "already running in mm-app-2"
@@ -239,7 +227,8 @@ check "The cluster check passed with three nodes" lab_said "3 nodes in the clust
 check "nginx sends requests to mm-app-3" http_check loki '{service_name="nginx", upstream_node="mm-app-3"}'
 
 echo "== Reset clears everything"
-DATA_FILE="$(find "${REPO_DIR}/data" -path "*${FILE_ID}*" -type f 2>/dev/null | head -1)"
+DATA_FILE=""
+[[ -n "${FILE_ID}" ]] && DATA_FILE="$(find "${REPO_DIR}/data" -path "*${FILE_ID}*" -type f 2>/dev/null | head -1)"
 run_lab reset
 use_settings "NODE_COUNT=3"
 PHASE_NOTE="fresh after reset"
@@ -247,8 +236,8 @@ run_lab start
 check "Fresh three-node start succeeds" lab_ok
 check "All three nodes formed one cluster" lab_said "3 nodes in the cluster"
 check "The post from before the reset is gone" http_check post "$(node_ip 1)" "${POST_ID}" absent
-check "The uploaded file from before the reset is gone" file_was_removed "${DATA_FILE}"
-observability_checks 3
+check "The uploaded file from before the reset is gone" file_was_removed "${FILE_ID}" "${DATA_FILE}"
+observability_checks
 
 echo
 echo "== Results"

@@ -23,7 +23,7 @@ node_services() {
 # Phase timings, printed at the end of start.
 PHASES=""
 phase_start() { PHASE_NAME="$1"; PHASE_T0=$(date +%s); say "$1"; }
-phase_end() { PHASES="${PHASES}$(printf '  %-28s %4ss' "${PHASE_NAME}" $(( $(date +%s) - PHASE_T0 )))\n"; }
+phase_end() { PHASES="${PHASES}$(printf '  %-34s %4ss' "${PHASE_NAME}" $(( $(date +%s) - PHASE_T0 )))\n"; }
 
 cmd_start() {
   local t0
@@ -41,15 +41,21 @@ cmd_start() {
   phase_end
 
   phase_start "Starting containers"
+  local log="${LAB_DIR}/.lab/logs/compose.log"
   # shellcheck disable=SC2086  # service lists are space-separated on purpose
-  compose up -d --remove-orphans ${STOCK_SERVICES} || die "Starting the stock services failed."
+  compose up -d --remove-orphans ${STOCK_SERVICES} > "${log}" 2>&1 \
+    || { tail -n 20 "${log}" >&2; die "Starting the stock services failed."; }
   # Never recreate an app node: that would silently throw away its install.
   # shellcheck disable=SC2046
-  compose up -d --no-recreate $(node_services) || die "Starting the app nodes failed."
+  compose up -d --no-recreate $(node_services) >> "${log}" 2>&1 \
+    || { tail -n 20 "${log}" >&2; die "Starting the app nodes failed."; }
   # nginx reads its upstreams only at start or reload, and the node count may
   # have changed since it started.
-  compose exec -T nginx nginx -s reload >/dev/null || die "Reloading nginx failed."
+  compose exec -T nginx nginx -s reload >> "${log}" 2>&1 || die "Reloading nginx failed."
   phase_end
+
+  start_nodes
+  finish_start
 
   say "Lab is up after $(( $(date +%s) - t0 ))s."
   printf '%b' "${PHASES}"
@@ -64,7 +70,7 @@ cmd_reset() {
   compose down -v --remove-orphans
   # The shared files belong to UID 2000, which a host user can't delete on Linux.
   if [[ -d "${LAB_DIR}/data" ]]; then
-    docker run --rm -v "${LAB_DIR}/data:/data" "$(node_base_image)" \
+    docker run --rm --platform linux/amd64 -v "${LAB_DIR}/data:/data" "$(node_base_image)" \
       find /data -mindepth 1 -delete || die "Clearing ${LAB_DIR}/data failed."
   fi
   rm -f "$(state_file)"
@@ -77,8 +83,10 @@ cmd_status() {
   echo
   local name
   for name in $(node_services); do
-    if compose ps --status running --services 2>/dev/null | grep -qx "${name}"; then
-      echo "${name}: running"
+    if is_installed "${name}"; then
+      echo "${name}: installed"
+    elif compose ps --status running --services 2>/dev/null | grep -qx "${name}"; then
+      echo "${name}: running, not installed"
     else
       echo "${name}: not running"
     fi

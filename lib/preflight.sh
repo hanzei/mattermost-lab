@@ -25,6 +25,8 @@ check_license() {
     for f in "${files[@]}"; do list="${list}  ${f}\n"; done
     die "Found ${#files[@]} files in ${dir}/; keep exactly one license file there:\n${list}"
   fi
+  # shellcheck disable=SC2034  # read when rendering the Parthenon answers
+  LICENSE_FILE="$(basename "${files[0]}")"
 }
 
 check_docker() {

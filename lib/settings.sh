@@ -3,7 +3,7 @@
 # lab was created with are recorded in .lab/state.env.
 
 # Settings that can't change on an existing lab without a reset.
-FIXED_SETTINGS="MATTERMOST_VERSION LAB_SUBNET MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT"
+FIXED_SETTINGS="MATTERMOST_VERSION MATTERMOST_SERVICE_ENVIRONMENT LAB_SUBNET MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT"
 
 load_settings() {
   # shellcheck source=/dev/null
@@ -23,6 +23,8 @@ validate_settings() {
   fi
   [[ "${MATTERMOST_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
     || die "MATTERMOST_VERSION must look like 12.1.0, not '${MATTERMOST_VERSION}'."
+  [[ "${MATTERMOST_SERVICE_ENVIRONMENT}" == production || "${MATTERMOST_SERVICE_ENVIRONMENT}" == test ]] \
+    || die "MATTERMOST_SERVICE_ENVIRONMENT must be production or test, not '${MATTERMOST_SERVICE_ENVIRONMENT}'."
   local p
   for p in MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT; do
     if ! is_int "${!p}" || (( ${!p} < 1 || ${!p} > 65535 )); then

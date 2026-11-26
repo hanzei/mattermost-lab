@@ -1,0 +1,45 @@
+# Parthenon answers for an app node. ./lab fills in the @NAME@ placeholders and
+# writes one file per node; only mattermost_cluster_peers differs between them.
+deploy_name: golden-path
+deploy_internet: "yes"
+deploy_components: [mattermost]
+
+# Containers can't run firewalld or SELinux.
+firewall_manage: false
+selinux_manage: false
+
+# node_exporter, Mattermost metrics and the log shipper, all reachable from
+# Prometheus on the lab network. Logs go to the lab's Loki.
+deploy_monitoring_exporters: true
+monitoring_scrape_sources: ["@LAB_SUBNET@"]
+deploy_log_shipping: true
+logging_loki_url: http://loki:3100
+
+mattermost_edition: enterprise
+mattermost_version_channel: pinned
+mattermost_version: "@MATTERMOST_VERSION@"
+mattermost_site_url: http://localhost:@MATTERMOST_PORT@
+mattermost_license_file: /lab/license/@LICENSE_FILE@
+mattermost_file_driver: local
+
+mattermost_db_host: postgres
+mattermost_db_password: "@DB_PASSWORD@"
+mattermost_db_sslmode: disable
+mattermost_db_max_open_conns: 100
+
+# Config in the database, so the System Console stays editable with several
+# nodes. Emulated nodes need longer than the default minute to start.
+mattermost_config_store: database
+mattermost_start_wait_seconds: 600
+
+# Every other app node.
+mattermost_cluster_peers: [@PEERS@]
+
+# What the steady load needs: anyone can sign up and join, and no rate limit.
+mattermost_config_overrides:
+  TeamSettings:
+    EnableOpenServer: true
+    EnableUserCreation: true
+    MaxUsersPerTeam: 1000
+  RateLimitSettings:
+    Enable: false

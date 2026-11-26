@@ -13,9 +13,15 @@ RUN dnf -y install \
       chrony gzip unzip acl procps-ng \
  && dnf clean all
 
-# chronyd's default "-F 2" loads a seccomp filter, which fails when an amd64
-# node runs emulated on an arm64 kernel, and Parthenon needs chronyd running.
+# chronyd's default "-F 2" loads a seccomp filter, which fails to load in some
+# container runtimes (seen on OrbStack, emulated amd64 and native arm64 alike),
+# and Parthenon needs chronyd running.
 RUN sed -i 's/^OPTIONS=.*/OPTIONS=""/' /etc/sysconfig/chronyd
+
+# Parthenon needs the firewalld package but leaves the firewall alone when told
+# to (firewall_manage: false). Running, its default zone would block the nodes'
+# ports from the rest of the lab network, so it never starts.
+RUN systemctl mask firewalld
 
 # The one collection Parthenon needs, copied into its collections/ directory at
 # install time so install.sh doesn't reach out to Ansible Galaxy.

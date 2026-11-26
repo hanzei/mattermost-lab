@@ -1,0 +1,50 @@
+{
+  "ConnectionConfiguration": {
+    "ServerURL": "http://nginx",
+    "WebSocketURL": "ws://nginx",
+    "AdminEmail": "sysadmin@sample.mattermost.com",
+    "AdminPassword": "Sys@dmin-sample1"
+  },
+  "UserControllerConfiguration": {
+    "Type": "simulative",
+    "RatesDistribution": [
+      {
+        "Rate": 1.0,
+        "Percentage": 1.0
+      }
+    ],
+    "ServerVersion": ""
+  },
+  "InstanceConfiguration": {
+    "NumTeams": 2,
+    "NumChannels": 10,
+    "NumPosts": 0,
+    "NumReactions": 0,
+    "NumAdmins": 0,
+    "PercentReplies": 0.5,
+    "PercentRepliesInLongThreads": 0.05,
+    "PercentUrgentPosts": 0.001,
+    "PercentPublicChannels": 0.2,
+    "PercentPrivateChannels": 0.1,
+    "PercentDirectChannels": 0.6,
+    "PercentGroupChannels": 0.1
+  },
+  "UsersConfiguration": {
+    "InitialActiveUsers": 10,
+    "UsersFilePath": "",
+    "MaxActiveUsers": 50,
+    "MaxActiveBrowserUsers": 0,
+    "AvgSessionsPerUser": 1,
+    "PercentOfUsersAreAdmin": 0.0005
+  },
+  "LogSettings": {
+    "EnableConsole": true,
+    "ConsoleLevel": "WARN",
+    "ConsoleJson": true,
+    "EnableFile": false,
+    "FileLevel": "INFO",
+    "FileJson": true,
+    "FileLocation": "ltagent.log",
+    "EnableColor": false
+  }
+}

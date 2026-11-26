@@ -124,6 +124,18 @@ services:
     networks: [lab]
     restart: unless-stopped
 
+  # Steady light traffic through nginx. ./lab starts it last, once the cluster
+  # is up and the sample data exists.
+  loadtest:
+    build: ./images/loadtest
+    image: golden-path-loadtest:local
+    profiles: [load]
+    hostname: loadtest
+    volumes:
+      - ./config/loadtest:/etc/loadtest:ro
+    networks: [lab]
+    restart: unless-stopped
+
   grafana:
     image: docker.io/grafana/grafana:12.4.16@sha256:982fa6bf18cc38280a30bf08c3b673486067d4805b25a9d4756688a689a993c7
     hostname: grafana

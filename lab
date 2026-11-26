@@ -24,6 +24,12 @@ die() { printf 'Error: %b\n' "$*" >&2; exit 1; }
 . "${LAB_DIR}/lib/render.sh"
 # shellcheck source=lib/lifecycle.sh
 . "${LAB_DIR}/lib/lifecycle.sh"
+# shellcheck source=lib/parthenon.sh
+. "${LAB_DIR}/lib/parthenon.sh"
+# shellcheck source=lib/install.sh
+. "${LAB_DIR}/lib/install.sh"
+# shellcheck source=lib/seed.sh
+. "${LAB_DIR}/lib/seed.sh"
 
 usage() { sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 

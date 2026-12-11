@@ -62,6 +62,7 @@ gitignored and wins over the example.
 |---|---|---|
 | `NODE_COUNT` | 2 | App nodes. Change it any time: `./lab start` adds or removes nodes and reloads nginx. |
 | `MATTERMOST_VERSION` | 12.1.0 | Needs `./lab reset` to change. |
+| `MATTERMOST_TARBALL` | empty | A local Mattermost build to install instead of `MATTERMOST_VERSION`. See [Running a build from source](#running-a-build-from-source). |
 | `MATTERMOST_SERVICE_ENVIRONMENT` | production | `test` for an internal test license; Mattermost accepts only licenses signed for its environment. Needs `./lab reset` to change. |
 | `PARTHENON_REPO`, `PARTHENON_REF` | | The Parthenon commit to install with, downloaded once into `.cache/parthenon/`. |
 | `PARTHENON_DIR` | empty | A local Parthenon checkout to use instead, e.g. to test a Parthenon change. |
@@ -71,6 +72,33 @@ gitignored and wins over the example.
 
 `./lab start` refuses to run when a setting that needs a reset has changed since
 the lab was created, and says so.
+
+## Running a build from source
+
+To run Mattermost `master` (or any branch) from a local checkout:
+
+```bash
+scripts/build-mattermost.sh            # or: scripts/build-mattermost.sh ~/path/to/mattermost
+echo 'MATTERMOST_TARBALL=.cache/builds/mattermost-enterprise-linux-amd64.tar.gz' >> lab.env
+./lab start
+```
+
+- The script builds the server and webapp for linux/amd64 with whatever the
+  `mattermost` repo and the `enterprise` repo beside it (or
+  `BUILD_ENTERPRISE_DIR`) have checked out. Check out `master` in both first.
+  It repacks a Mac build into the release layout Parthenon needs.
+- Without `gpg` the build leaves out the prepackaged plugins. The lab doesn't
+  need them.
+- `./lab start` copies the build into each node and installs it with Parthenon's
+  `mattermost_tarball`, so it needs a Parthenon with that answer
+  ([mm-tomreeve/implement#57](https://github.com/mm-tomreeve/implement/pull/57));
+  until that is merged, point `PARTHENON_DIR` at a checkout of its branch.
+- Rebuild and run `./lab start` again to deploy a new build: every node is
+  reinstalled, node 1 first, through Parthenon's upgrade path (stop, `pg_dump`,
+  new directory under `/opt`, move the symlink). The same build twice changes
+  nothing. Each upgrade leaves the old build and a database dump in the node.
+- A build older than the one installed is refused, and so is going back to a
+  release from a build. Run `./lab reset` for either.
 
 ## How a start works
 

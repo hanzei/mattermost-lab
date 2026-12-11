@@ -6,11 +6,25 @@
 
 INSTALLED_MARKER=/var/lib/golden-path/installed
 SHARED_DIR=/var/opt/mattermost/data
+BUILDS_DIR=/var/lib/golden-path/builds
+
+# What each node should run: the SHA-256 of MATTERMOST_TARBALL, or empty for the
+# release. The installed marker holds the value a node was installed with, so a
+# new build reinstalls every node (Parthenon's upgrade path) and the same build
+# twice installs nothing.
+BUILD_ID=""
 
 start_nodes() {
   phase_start "Fetching Parthenon"
   fetch_parthenon
   phase_end
+
+  if [[ -n "${MATTERMOST_TARBALL}" ]]; then
+    [[ -f "$(parthenon_dir)/roles/artifacts/tasks/tarball.yml" ]] \
+      || die "MATTERMOST_TARBALL is set, but this Parthenon can't install a local build. Use one with mattermost_tarball (mm-tomreeve/implement#57)."
+    BUILD_ID="$(sha256_of "${MATTERMOST_TARBALL}")"
+    say "Installing the local build ${MATTERMOST_TARBALL} (SHA-256 ${BUILD_ID:0:12}...)"
+  fi
 
   phase_start "Waiting for app nodes"
   wait_for_systemd
@@ -77,17 +91,40 @@ probe_shared_dir() {
 
 is_installed() { compose exec -T "$1" test -f "${INSTALLED_MARKER}" >/dev/null 2>&1; }
 
+# Prints the build a node was installed with; fails when it isn't installed.
+installed_build() { compose exec -T "$1" cat "${INSTALLED_MARKER}" 2>/dev/null; }
+
+sha256_of() {
+  { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1
+}
+
+node_tarball() { echo "${BUILDS_DIR}/mattermost-${BUILD_ID:0:12}.tar.gz"; }
+
+# Copies the build into a node, once, removing any earlier one.
+copy_build_to() {
+  [[ -n "${BUILD_ID}" ]] || return 0
+  local node="$1" dest
+  dest="$(node_tarball)"
+  compose exec -T "${node}" test -f "${dest}" && return 0
+  echo "Copying ${MATTERMOST_TARBALL} to ${dest}"
+  compose exec -T "${node}" sh -c "rm -rf ${BUILDS_DIR} && mkdir -p ${BUILDS_DIR} && cat > ${dest}.tmp && mv ${dest}.tmp ${dest}" \
+    < "${MATTERMOST_TARBALL}"
+}
+
 install_nodes() {
-  local i node pending=() pids=() failed=0
+  local i node build pending=() pids=() failed=0
   mkdir -p "${LAB_DIR}/.lab/answers" "${LAB_DIR}/.lab/logs"
   for (( i = 1; i <= NODE_COUNT; i++ )); do
     node="$(node_name "${i}")"
     render_answers "${i}" > "${LAB_DIR}/.lab/answers/${node}.yml"
-    if is_installed "${node}"; then
-      echo "    ${node}: already installed"
-    else
-      pending+=("${i}")
+    if build="$(installed_build "${node}")"; then
+      if [[ "${build}" == "${BUILD_ID}" ]]; then
+        echo "    ${node}: already installed"
+        continue
+      fi
+      echo "    ${node}: installed with another build; installing this one"
     fi
+    pending+=("${i}")
   done
   (( ${#pending[@]} > 0 )) || return 0
 
@@ -119,10 +156,11 @@ install_node() {
   echo "    ${node}: installing (log: .lab/logs/${node}-install.log)"
   {
     copy_parthenon_to "${node}" \
+      && copy_build_to "${node}" \
       && set_service_environment "${node}" \
       && compose exec -T "${node}" sh -c 'cat > /root/answers.yml' < "${LAB_DIR}/.lab/answers/${node}.yml" \
-      && compose exec -T "${node}" bash -c 'cd /opt/parthenon && ./install.sh --answers /root/answers.yml --non-interactive --yes' \
-      && compose exec -T "${node}" sh -c "mkdir -p $(dirname "${INSTALLED_MARKER}") && touch ${INSTALLED_MARKER}"
+      && compose exec -T "${node}" bash -c 'cd /opt/parthenon && TMPDIR=/var/tmp ./install.sh --answers /root/answers.yml --non-interactive --yes' \
+      && compose exec -T "${node}" sh -c "mkdir -p $(dirname "${INSTALLED_MARKER}") && printf %s '${BUILD_ID}' > ${INSTALLED_MARKER}"
   } > "${log}" 2>&1 < /dev/null || return 1
   echo "    ${node}: installed in $(( $(date +%s) - t0 ))s"
 }
@@ -139,14 +177,21 @@ report_failure() {
 }
 
 render_answers() {
-  local i peers="" sep=""
+  local i peers="" sep="" channel=pinned version="${MATTERMOST_VERSION}" tarball=""
+  # Parthenon reads the version from the build itself.
+  if [[ -n "${BUILD_ID}" ]]; then
+    channel=latest-stable version="" tarball="$(node_tarball)"
+  fi
   for (( i = 1; i <= NODE_COUNT; i++ )); do
     [[ "${i}" == "$1" ]] && continue
     peers="${peers}${sep}\"$(node_ip "${i}")\""
     sep=", "
   done
   sed -e "s|@LAB_SUBNET@|$(sed_escape "${LAB_SUBNET}")|" \
-      -e "s|@MATTERMOST_VERSION@|$(sed_escape "${MATTERMOST_VERSION}")|" \
+      -e "s|@MATTERMOST_CHANNEL@|${channel}|" \
+      -e "s|@MATTERMOST_VERSION@|$(sed_escape "${version}")|" \
+      -e "s|@MATTERMOST_TARBALL@|$(sed_escape "${tarball}")|" \
+      -e "s|@MATTERMOST_SHA256@|${BUILD_ID}|" \
       -e "s|@MATTERMOST_PORT@|$(sed_escape "${MATTERMOST_PORT}")|" \
       -e "s|@LICENSE_FILE@|$(sed_escape "$(license_file)")|" \
       -e "s|@DB_PASSWORD@|$(sed_escape "${DB_PASSWORD}")|" \

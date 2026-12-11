@@ -152,6 +152,30 @@ check "changed node count: four node services" test "$(count_lines "${LAB}/.lab/
 
 new_lab
 add_license
+echo "MATTERMOST_TARBALL=nowhere.tar.gz" >> "${LAB}/lab.env"
+run_lab start
+check "missing tarball: start fails" test "${RC}" -ne 0
+check "missing tarball: names the path" contains "${OUT}" "${LAB}/nowhere.tar.gz"
+
+new_lab
+add_license
+echo "build" > "${LAB}/build.tar.gz"
+echo "MATTERMOST_TARBALL=build.tar.gz" >> "${LAB}/lab.env"
+run_lab start
+check "tarball, old Parthenon: start fails" test "${RC}" -ne 0
+check "tarball, old Parthenon: says why" contains "${OUT}" "can't install a local build"
+mkdir -p "${LAB}/parthenon/roles/artifacts/tasks"
+touch "${LAB}/parthenon/roles/artifacts/tasks/tarball.yml"
+run_lab start
+sha="$( { sha256sum "${LAB}/build.tar.gz" 2>/dev/null || shasum -a 256 "${LAB}/build.tar.gz"; } | cut -d' ' -f1)"
+answers="${LAB}/.lab/answers/mm-app-1.yml"
+check "tarball: answers name the copy in the node" grep -qx "mattermost_tarball: \"/var/lib/golden-path/builds/mattermost-${sha:0:12}.tar.gz\"" "${answers}"
+check "tarball: answers carry its checksum" grep -qx "mattermost_sha256: \"${sha}\"" "${answers}"
+check "tarball: no version pinned" grep -qx 'mattermost_version: ""' "${answers}"
+check "tarball: installed nodes get the new build" contains "${OUT}" "installed with another build"
+
+new_lab
+add_license
 port="$(free_ports 1)"
 python3 -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); time.sleep(30)' "${port}" &
 listener=$!

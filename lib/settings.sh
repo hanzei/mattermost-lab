@@ -32,6 +32,11 @@ validate_settings() {
      || (( BASH_REMATCH[1] > 255 || BASH_REMATCH[2] > 255 || BASH_REMATCH[3] > 255 )); then
     die "LAB_SUBNET must be a /24 like 172.29.86.0/24, not '${LAB_SUBNET}'."
   fi
+  if [[ -n "${MATTERMOST_TARBALL}" ]]; then
+    [[ "${MATTERMOST_TARBALL}" == /* ]] || MATTERMOST_TARBALL="${LAB_DIR}/${MATTERMOST_TARBALL}"
+    [[ -f "${MATTERMOST_TARBALL}" ]] \
+      || die "MATTERMOST_TARBALL is set to '${MATTERMOST_TARBALL}', but there is no file there."
+  fi
   [[ -z "${PARTHENON_DIR}" || -f "${PARTHENON_DIR}/install.sh" ]] \
     || die "PARTHENON_DIR is set to '${PARTHENON_DIR}', but there is no install.sh there."
   return 0

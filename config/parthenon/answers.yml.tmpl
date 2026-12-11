@@ -16,8 +16,14 @@ deploy_log_shipping: true
 logging_loki_url: http://loki:3100
 
 mattermost_edition: enterprise
-mattermost_version_channel: pinned
+mattermost_version_channel: @MATTERMOST_CHANNEL@
 mattermost_version: "@MATTERMOST_VERSION@"
+# No pg_dump before an upgrade: AlmaLinux 9 has no client for the lab's Postgres
+# 17, and the lab's data is throwaway. Each new build would leave a dump anyway.
+mattermost_upgrade_backup: false
+# A local build instead of the release, when MATTERMOST_TARBALL is set.
+mattermost_tarball: "@MATTERMOST_TARBALL@"
+mattermost_sha256: "@MATTERMOST_SHA256@"
 mattermost_site_url: http://localhost:@MATTERMOST_PORT@
 mattermost_license_file: /lab/license/@LICENSE_FILE@
 mattermost_file_driver: local

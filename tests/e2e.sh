@@ -81,10 +81,12 @@ units_active() { in_node "$1" systemctl is-active mattermost node_exporter otelc
 marker_present() { in_node "$1" test -f "${INSTALLED_MARKER}"; }
 marker_absent() { ! marker_present "$1"; }
 one_active_config() { [[ "$(psql_lab 'SELECT count(*) FROM configurations WHERE active')" == 1 ]]; }
+# Counts only this version's tarballs: the cache keeps earlier versions too.
 one_tarball() {
   local n
-  n="$(find "${REPO_DIR}/.cache/artifacts" -name 'mattermost-*-linux-amd64.tar.gz' | wc -l | tr -d ' ')"
-  echo "${n} Mattermost tarball(s) in .cache/artifacts"
+  [[ -z "${MATTERMOST_TARBALL}" ]] || { echo "a local build, so nothing was downloaded"; return 0; }
+  n="$(find "${REPO_DIR}/.cache/artifacts" -name "mattermost-*${MATTERMOST_VERSION}-linux-amd64.tar.gz" | wc -l | tr -d ' ')"
+  echo "${n} Mattermost ${MATTERMOST_VERSION} tarball(s) in .cache/artifacts"
   [[ "${n}" == 1 ]]
 }
 config_value_on() { [[ "$(in_node "$1" env "MMCTL_LOCAL_SOCKET_PATH=${LOCAL_SOCKET}" "${MMCTL}" --local config get "$2")" == "$3" ]]; }

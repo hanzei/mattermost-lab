@@ -69,7 +69,7 @@ gitignored and wins over the example.
 | Setting | Default | Notes |
 |---|---|---|
 | `NODE_COUNT` | 2 | App nodes. Change it any time: `./lab start` adds or removes nodes and reloads nginx. |
-| `MATTERMOST_VERSION` | 12.1.0 | Needs `./lab reset` to change. |
+| `MATTERMOST_VERSION` | 12.2.0 | Needs `./lab reset` to change. |
 | `MATTERMOST_TARBALL` | empty | A local Mattermost build to install instead of `MATTERMOST_VERSION`. See [Running a build from source](#running-a-build-from-source). |
 | `MATTERMOST_SERVICE_ENVIRONMENT` | production | `test` for an internal test license; Mattermost accepts only licenses signed for its environment. Needs `./lab reset` to change. |
 | `PARTHENON_REPO`, `PARTHENON_REF` | | The Parthenon commit to install with, downloaded once into `.cache/parthenon/`. |

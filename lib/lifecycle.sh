@@ -2,7 +2,7 @@
 
 COMPOSE_PROJECT_NAME=mattermost-lab
 NODE_IMAGE=mattermost-lab-node:local
-STOCK_SERVICES="postgres postgres-exporter nginx nginx-exporter log-collector loki prometheus grafana"
+STOCK_SERVICES="postgres postgres-exporter nginx nginx-exporter log-collector loki prometheus grafana inbucket"
 
 compose() {
   local files=(-f "${LAB_DIR}/compose.yaml")

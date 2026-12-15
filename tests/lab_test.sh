@@ -45,9 +45,9 @@ EOF
   # shellcheck disable=SC2016  # expanded by the fake uname, not here
   printf '#!/bin/sh\necho "${FAKE_UNAME:-Darwin}"\n' > "${LAB}/bin/uname"
   chmod +x "${LAB}/bin/security" "${LAB}/bin/uname"
-  read -r MM_PORT HTTP_PORT GF_PORT PROM_PORT < <(free_ports 4)
-  printf 'PARTHENON_DIR=%s\nMATTERMOST_PORT=%s\nMATTERMOST_HTTP_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\n' \
-    "${LAB}/parthenon" "${MM_PORT}" "${HTTP_PORT}" "${GF_PORT}" "${PROM_PORT}" > "${LAB}/lab.env"
+  read -r MM_PORT HTTP_PORT GF_PORT PROM_PORT INBOX_PORT < <(free_ports 5)
+  printf 'PARTHENON_DIR=%s\nMATTERMOST_PORT=%s\nMATTERMOST_HTTP_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\nINBUCKET_PORT=%s\n' \
+    "${LAB}/parthenon" "${MM_PORT}" "${HTTP_PORT}" "${GF_PORT}" "${PROM_PORT}" "${INBOX_PORT}" > "${LAB}/lab.env"
 }
 
 # A state file as an existing lab wrote it.
@@ -190,6 +190,7 @@ token="${LAB}/.lab/sysadmin.token"
 check "first start: saves only the token" test "$(cat "${token}" 2>/dev/null)" == "a1b2c3d4e5f6g7h8i9j0k1l2m3"
 check "first start: the token file is private" test -n "$(find "${token}" -perm 600 2>/dev/null)"
 check "first start: prints the token" contains "${OUT}" "a1b2c3d4e5f6g7h8i9j0k1l2m3"
+check "first start: starts the inbox" grep -q "up -d --remove-orphans .*inbucket" "${CALLS}"
 check "first start: records the redirect port" grep -qx "MATTERMOST_HTTP_PORT=${HTTP_PORT}" "${LAB}/.lab/state.env"
 check "first start: makes the certificate once" test "$(count_lines "${CALLS}" 'entrypoint openssl nginx req')" -eq 1
 check "first start: the certificate is not a CA" grep -q 'entrypoint openssl.*basicConstraints=critical,CA:FALSE' "${CALLS}"
@@ -247,6 +248,17 @@ printf 'NODE_COUNT=4\nMATTERMOST_VERSION=12.1.0\n' >> "${LAB}/lab.env"
 run_lab start
 check "changed node count: start succeeds" test "${RC}" -eq 0
 check "changed node count: four node services" test "$(count_lines "${LAB}/.lab/compose.nodes.yml" '^  mm-app-[0-9]*:$')" -eq 4
+check "lab from before the inbox: starts without a reset" contains "${OUT}" "Lab is up"
+check "lab from before the inbox: records the inbox port" grep -qx "INBUCKET_PORT=${INBOX_PORT}" "${LAB}/.lab/state.env"
+
+new_lab
+add_license
+seed_state 12.1.0
+echo "INBUCKET_PORT=${INBOX_PORT}" >> "${LAB}/.lab/state.env"
+printf 'MATTERMOST_VERSION=12.1.0\nINBUCKET_PORT=%s\n' "$(free_ports 1)" >> "${LAB}/lab.env"
+run_lab start
+check "changed inbox port: start fails" test "${RC}" -ne 0
+check "changed inbox port: names the setting" contains "${OUT}" "INBUCKET_PORT: lab has ${INBOX_PORT}"
 
 new_lab
 add_license
@@ -299,6 +311,20 @@ wait "${listener}" 2>/dev/null || true
 check "redirect port in use: start fails" test "${RC}" -ne 0
 check "redirect port in use: names the port" contains "${OUT}" "Port ${port} "
 check "redirect port in use: names the setting" contains "${OUT}" "MATTERMOST_HTTP_PORT"
+
+new_lab
+add_license
+port="$(free_ports 1)"
+python3 -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); time.sleep(30)' "${port}" &
+listener=$!
+sleep 1
+echo "INBUCKET_PORT=${port}" >> "${LAB}/lab.env"
+run_lab start
+kill "${listener}" 2>/dev/null || true
+wait "${listener}" 2>/dev/null || true
+check "inbox port in use: start fails" test "${RC}" -ne 0
+check "inbox port in use: names the port" contains "${OUT}" "Port ${port} "
+check "inbox port in use: names the setting" contains "${OUT}" "INBUCKET_PORT"
 
 new_lab
 add_license

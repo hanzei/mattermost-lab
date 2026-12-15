@@ -44,10 +44,10 @@ node_base_image() { sed -n 's|^FROM --platform=linux/amd64 ||p' "${LAB_DIR}/imag
 check_ports() {
   local running name port service
   running=" $(running_services | tr '\n' ' ') "
-  for name in MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT; do
+  for name in MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT INBUCKET_PORT; do
     port="${!name}"
     case "${name}" in
-      MATTERMOST_PORT|MATTERMOST_HTTP_PORT) service=nginx ;; GRAFANA_PORT) service=grafana ;; PROMETHEUS_PORT) service=prometheus ;;
+      MATTERMOST_PORT|MATTERMOST_HTTP_PORT) service=nginx ;; GRAFANA_PORT) service=grafana ;; PROMETHEUS_PORT) service=prometheus ;; INBUCKET_PORT) service=inbucket ;;
     esac
     [[ "${running}" == *" ${service} "* ]] && continue
     if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then

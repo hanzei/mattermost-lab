@@ -19,6 +19,7 @@ volumes:
   grafana-data:
   loki-data:
   log-collector-data:
+  inbucket-data:
 
 services:
   postgres:
@@ -124,6 +125,22 @@ services:
       # Per-node targets, generated from the node count.
       - ./.lab/prometheus/targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
+    networks: [lab]
+    restart: unless-stopped
+
+  # Catches every email the app nodes send; nothing leaves the machine. The
+  # image keeps mail for 72 hours, 300 messages per mailbox.
+  inbucket:
+    image: docker.io/inbucket/inbucket:3.2.0@sha256:48063d73be66889d95c43a6ee18ed5db08e3ad01196d8f7aa1e7f1e6e4625d93
+    hostname: inbucket
+    environment:
+      # The image's healthcheck reads INBUCKET_WEB_ADDR.
+      INBUCKET_WEB_ADDR: 0.0.0.0:9001
+      INBUCKET_SMTP_ADDR: 0.0.0.0:10025
+    ports:
+      - 127.0.0.1:${INBUCKET_PORT}:9001
+    volumes:
+      - inbucket-data:/storage
     networks: [lab]
     restart: unless-stopped
 

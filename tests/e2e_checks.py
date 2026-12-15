@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """HTTP checks for tests/e2e.sh. Runs in a container on the lab network, so it
-reaches Prometheus, Loki, Grafana, nginx and every app node by name or address.
+reaches Prometheus, Loki, Grafana, nginx, Inbucket and every app node by name or address.
 
     python3 e2e_checks.py <check> [args...]
 
@@ -30,6 +30,7 @@ DASHBOARDS = "/repo/config/grafana/dashboards"
 NGINX = "https://nginx"
 LAB_CERT = "/repo/.cache/tls/lab.crt"
 TOKEN_FILE = "/repo/.lab/sysadmin.token"
+INBUCKET = "http://inbucket:9001"
 
 
 def lab_tls():
@@ -213,6 +214,26 @@ def check_token_through_nginx():
     return status == 200 and username == "sysadmin", "HTTP %s, user %s" % (status, username)
 
 
+def check_password_reset_mail(user):
+    """A password reset asked for through nginx lands in the user's Inbucket mailbox."""
+    mailbox = INBUCKET + "/api/v1/mailbox/" + user
+
+    def messages():
+        _, _, body = http("GET", mailbox)
+        return body if isinstance(body, list) else []
+
+    before = {m["id"] for m in messages()}
+    status, _, body = http("POST", NGINX + "/api/v4/users/password/reset/send",
+                           {"email": user + "@sample.mattermost.com"}, context=lab_tls())
+    if status != 200:
+        return False, "asking for a password reset: HTTP %s %s" % (status, body)
+
+    def attempt():
+        new = [m["subject"] for m in messages() if m["id"] not in before]
+        return any("password" in s.lower() for s in new), "new mail for %s: %s" % (user, new)
+    return retry(attempt)
+
+
 def check_nginx_untrusted():
     """Without the lab's certificate, the connection fails verification."""
     try:
@@ -328,6 +349,7 @@ CHECKS = {
     "dashboard-variable": check_dashboard_variable,
     "login-through-nginx": check_login_through_nginx,
     "token-through-nginx": check_token_through_nginx,
+    "password-reset-mail": check_password_reset_mail,
     "nginx-untrusted": check_nginx_untrusted,
     "http-redirect": check_http_redirect,
     "tls-versions": check_tls_versions,

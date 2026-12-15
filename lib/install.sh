@@ -4,9 +4,9 @@
 # migrations and seeds the config in the database, and nodes starting together
 # against an empty config store race. The rest then install in parallel.
 
-INSTALLED_MARKER=/var/lib/golden-path/installed
+INSTALLED_MARKER=/var/lib/mattermost-lab/installed
 SHARED_DIR=/var/opt/mattermost/data
-BUILDS_DIR=/var/lib/golden-path/builds
+BUILDS_DIR=/var/lib/mattermost-lab/builds
 
 # What each node should run: the SHA-256 of MATTERMOST_TARBALL, or empty for the
 # release. The installed marker holds the value a node was installed with, so a
@@ -167,7 +167,7 @@ install_node() {
 
 # A drop-in for Parthenon's mattermost unit: which license signatures it accepts.
 set_service_environment() {
-  compose exec -T "$1" sh -c "mkdir -p /etc/systemd/system/mattermost.service.d && printf '[Service]\nEnvironment=MM_SERVICEENVIRONMENT=%s\n' '${MATTERMOST_SERVICE_ENVIRONMENT}' > /etc/systemd/system/mattermost.service.d/golden-path.conf"
+  compose exec -T "$1" sh -c "mkdir -p /etc/systemd/system/mattermost.service.d && printf '[Service]\nEnvironment=MM_SERVICEENVIRONMENT=%s\n' '${MATTERMOST_SERVICE_ENVIRONMENT}' > /etc/systemd/system/mattermost.service.d/mattermost-lab.conf"
 }
 
 report_failure() {

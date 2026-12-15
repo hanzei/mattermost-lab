@@ -60,7 +60,7 @@ seed_state() {
 seed_pre_https_state() {
   mkdir -p "${LAB}/.lab"
   printf 'MATTERMOST_VERSION=%s\nMATTERMOST_SERVICE_ENVIRONMENT=production\nLAB_SUBNET=172.29.86.0/24\nMATTERMOST_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\nDB_PASSWORD=%s\nGRAFANA_ADMIN_PASSWORD=%s\n' \
-    "$1" "${MM_PORT}" "${GF_PORT}" "${PROM_PORT}" "$(printf golden-path-db | cksum | cut -d' ' -f1)" "$(printf admin | cksum | cut -d' ' -f1)" \
+    "$1" "${MM_PORT}" "${GF_PORT}" "${PROM_PORT}" "$(printf mattermost-lab-db | cksum | cut -d' ' -f1)" "$(printf admin | cksum | cut -d' ' -f1)" \
     > "${LAB}/.lab/state.env"
 }
 
@@ -226,7 +226,7 @@ FAKE_UNAME=Linux run_lab trust
 check "trust elsewhere: succeeds" test "${RC}" -eq 0
 check "trust elsewhere: leaves the trust store alone" test "$(count_lines "${CALLS}" '^security')" -eq 0
 check "trust elsewhere: names the certificate" contains "${OUT}" "${LAB}/.cache/tls/lab.crt"
-check "first start: no password in the state file" test "$(count_lines "${LAB}/.lab/state.env" 'golden-path-db')" -eq 0
+check "first start: no password in the state file" test "$(count_lines "${LAB}/.lab/state.env" 'mattermost-lab-db')" -eq 0
 echo "DB_PASSWORD=new-db-secret" >> "${LAB}/lab.env"
 run_lab start
 check "changed password: start fails" test "${RC}" -ne 0
@@ -267,7 +267,7 @@ touch "${LAB}/parthenon/roles/artifacts/tasks/tarball.yml"
 run_lab start
 sha="$( { sha256sum "${LAB}/build.tar.gz" 2>/dev/null || shasum -a 256 "${LAB}/build.tar.gz"; } | cut -d' ' -f1)"
 answers="${LAB}/.lab/answers/mm-app-1.yml"
-check "tarball: answers name the copy in the node" grep -qx "mattermost_tarball: \"/var/lib/golden-path/builds/mattermost-${sha:0:12}.tar.gz\"" "${answers}"
+check "tarball: answers name the copy in the node" grep -qx "mattermost_tarball: \"/var/lib/mattermost-lab/builds/mattermost-${sha:0:12}.tar.gz\"" "${answers}"
 check "tarball: answers carry its checksum" grep -qx "mattermost_sha256: \"${sha}\"" "${answers}"
 check "tarball: no version pinned" grep -qx 'mattermost_version: ""' "${answers}"
 check "tarball: installed nodes get the new build" contains "${OUT}" "installed with another build"
@@ -310,7 +310,7 @@ check "overlapping subnet: names the network" contains "${OUT}" "'other'"
 
 new_lab
 add_license
-export FAKE_NETWORKS='golden-path_lab 172.29.86.0/24\nother 172.29.87.0/24\n'
+export FAKE_NETWORKS='mattermost-lab_lab 172.29.86.0/24\nother 172.29.87.0/24\n'
 run_lab start
 unset FAKE_NETWORKS
 check "own and neighbouring subnets: start succeeds" test "${RC}" -eq 0

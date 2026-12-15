@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 
-COMPOSE_PROJECT_NAME=golden-path
-NODE_IMAGE=golden-path-node:local
+COMPOSE_PROJECT_NAME=mattermost-lab
+NODE_IMAGE=mattermost-lab-node:local
 STOCK_SERVICES="postgres postgres-exporter nginx nginx-exporter log-collector loki prometheus grafana"
 
 compose() {
@@ -137,7 +137,7 @@ cmd_trust() {
 ./lab trust only changes the macOS keychain. On Linux, trust the certificate in
 your browser's own store, for example for Chrome and Chromium:
 
-  certutil -d sql:\${HOME}/.pki/nssdb -A -t P,, -n golden-path-lab -i ${cert}
+  certutil -d sql:\${HOME}/.pki/nssdb -A -t P,, -n mattermost-lab -i ${cert}
 
 The certificate is ${cert}. See the README for Firefox.
 EOF

@@ -87,7 +87,7 @@ processors:
     keys: [upstream_node]
   resource:
     attributes:
-      - {key: deployment, value: golden-path, action: upsert}
+      - {key: deployment, value: mattermost-lab, action: upsert}
   # One spelling of the level for every source, which Loki turns into detected_level.
   transform/severity_text:
     error_mode: ignore

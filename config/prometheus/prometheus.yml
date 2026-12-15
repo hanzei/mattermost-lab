@@ -5,7 +5,7 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
   external_labels:
-    deployment: golden-path
+    deployment: mattermost-lab
 
 scrape_configs:
   - job_name: mattermost
@@ -30,7 +30,7 @@ scrape_configs:
     static_configs:
       - targets: [postgres-exporter:9187]
         # The PostgreSQL dashboard's variables select on these two labels.
-        labels: {instance: postgres, kubernetes_namespace: golden-path, release: postgres}
+        labels: {instance: postgres, kubernetes_namespace: mattermost-lab, release: postgres}
 
   - job_name: nginx
     static_configs:

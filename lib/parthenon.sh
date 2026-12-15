@@ -32,5 +32,5 @@ copy_parthenon_to() {
   tar -C "$(parthenon_dir)" --exclude ./.git --exclude ./.venv --exclude ./collections \
       --exclude './tests/*/out' -cf - . \
     | compose exec -T "${node}" tar -xf - -C /opt/parthenon --no-same-owner || return 1
-  compose exec -T "${node}" cp -r /opt/golden-path/collections /opt/parthenon/collections
+  compose exec -T "${node}" cp -r /opt/mattermost-lab/collections /opt/parthenon/collections
 }

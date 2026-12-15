@@ -1,4 +1,4 @@
-# Golden Path Lab
+# Mattermost Lab
 
 A local Mattermost HA cluster installed the way we tell customers to install it,
 watched through the observability stack we recommend. It's an internal
@@ -169,7 +169,7 @@ OrbStack), so the node image turns it off.
 Point `PARTHENON_DIR` in `lab.env` at your checkout. Each install copies it into
 the node, leaving out `.git`, `.venv`, `collections` and test output. Installed
 nodes aren't reinstalled; run `./lab reset` first, or delete a node's marker
-(`docker exec golden-path-mm-app-2-1 rm /var/lib/golden-path/installed`) to reinstall
+(`docker exec mattermost-lab-mm-app-2-1 rm /var/lib/mattermost-lab/installed`) to reinstall
 just that node on the next start.
 
 ## Trusting the certificate
@@ -210,7 +210,7 @@ To get a new certificate, stop the lab, delete `.cache/tls/` and run
 - **No HSTS header.** The golden path sends `Strict-Transport-Security`; the lab
   doesn't. HSTS covers the whole `localhost` host name, so a browser that trusted
   the lab's certificate would force HTTPS on every local dev server for two years.
-- **Getting into a node.** `docker exec -it golden-path-mm-app-1-1 bash`, then
+- **Getting into a node.** `docker exec -it mattermost-lab-mm-app-1-1 bash`, then
   `journalctl -u mattermost` or `/var/log/mattermost/mattermost.log`.
 
 ## Tests

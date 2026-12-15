@@ -1,7 +1,7 @@
 # The fixed part of the lab: every service except the app nodes. `./lab start`
 # adds the app nodes from .lab/compose.nodes.yml, generated from the node count.
 # Variables come from lab.env.example and lab.env, exported by ./lab.
-name: golden-path
+name: mattermost-lab
 
 networks:
   lab:
@@ -131,7 +131,7 @@ services:
   # is up and the sample data exists.
   loadtest:
     build: ./images/loadtest
-    image: golden-path-loadtest:local
+    image: mattermost-lab-loadtest:local
     profiles: [load]
     hostname: loadtest
     # Trusts nginx's certificate, and only that, with verification on.

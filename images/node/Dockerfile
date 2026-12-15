@@ -25,11 +25,11 @@ RUN systemctl mask firewalld
 
 # The one collection Parthenon needs, copied into its collections/ directory at
 # install time so install.sh doesn't reach out to Ansible Galaxy.
-RUN ansible-galaxy collection install 'ansible.posix:1.6.2' -p /opt/golden-path/collections
+RUN ansible-galaxy collection install 'ansible.posix:1.6.2' -p /opt/mattermost-lab/collections
 
 # A fixed UID/GID so every node owns files in the shared data directory the
 # same way. Parthenon's user task keeps an existing user's UID.
 RUN groupadd --system --gid 2000 mattermost \
  && useradd --system --uid 2000 --gid 2000 --shell /sbin/nologin \
       --home-dir /opt/mattermost --no-create-home mattermost \
- && mkdir -p /var/opt/mattermost/data /var/lib/golden-path
+ && mkdir -p /var/opt/mattermost/data /var/lib/mattermost-lab

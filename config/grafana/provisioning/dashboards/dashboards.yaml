@@ -1,7 +1,7 @@
 # One Grafana folder per directory under config/grafana/dashboards.
 apiVersion: 1
 providers:
-  - name: golden-path
+  - name: mattermost-lab
     type: file
     disableDeletion: true
     allowUiUpdates: false

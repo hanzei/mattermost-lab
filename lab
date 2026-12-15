@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The golden path lab: a Mattermost HA cluster installed by Parthenon into
-# systemd containers, with the recommended observability stack.
+# Mattermost Lab: a Mattermost HA cluster installed the golden-path way by
+# Parthenon into systemd containers, with the recommended observability stack.
 #
 #   ./lab start    create or start the lab, installing any new app nodes
 #   ./lab stop     stop every container, keeping all data

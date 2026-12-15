@@ -60,10 +60,10 @@ The lab is an internal technical evaluation environment. It is not a customer de
 
 This plan covers the foundation: app nodes, Postgres, load balancer, shared files and the observability stack. The breakdown below is the current understanding, not a committed roadmap.
 
-- **SSO (LDAP, SAML, OpenID):** Depends on this foundation, especially editable config (R8). Can reuse the CS-Repro-Mattermost LDAP directory and LDIF files and a Keycloak realm that federates that directory.
-- **Postgres read replicas:** Depends on the Postgres container (R11). Can reuse CS-Repro-Mattermost's replica setup.
-- **Search and Calls:** Depend on this foundation. Parthenon already has OpenSearch and rtcd roles; still to decide whether those run as machines or as stock containers.
-- **Extras (alerting, rolling upgrades, failure scenarios, mitmproxy egress inspection):** Depend on this foundation. Can proceed independently of each other.
+- **SSO (LDAP, SAML, OpenID):** Depends on this foundation, especially editable config (R8). Can reuse the CS-Repro-Mattermost LDAP directory and LDIF files and a Keycloak realm that federates that directory. CS-Repro's realm is for Keycloak 18, which it has an open issue to upgrade (CS-Repro #14), so start from a current Keycloak and don't copy the realm as is. Its sample data also lacked LDAP-synced groups at first (CS-Repro #4); include them from the start so group sync can be tested.
+- **Postgres read replicas:** Depends on the Postgres container (R11). Don't copy CS-Repro-Mattermost's replica init script: it starts a normal database, wipes it, then copies the primary, and its author considers it a hack (CS-Repro #11). Each replica should start as a replica from an empty data directory.
+- **Search and Calls:** Depend on this foundation. Parthenon already has OpenSearch and rtcd roles; still to decide whether those run as machines or as stock containers. In CS-Repro, a freshly configured Elasticsearch did not index until someone pressed "Test connection" in the System Console and then purged and reindexed (CS-Repro #10). Seeding should do the equivalent itself. For Calls, import the published Calls performance dashboard with its datasource variable pointed at the lab's Prometheus (CS-Repro #17). The Calls recorder starts containers of its own and needs a Docker socket, which CS-Repro hasn't solved (#15).
+- **Extras (alerting, rolling upgrades, failure scenarios, mitmproxy egress inspection, personal access tokens with a ready-made token for `sysadmin` (CS-Repro #16), mattermost-plugin-metrics (CS-Repro #13)):** Depend on this foundation. Can proceed independently of each other.
 - **Parthenon config-in-database mode:** Enables R8. Lives in the Parthenon repo and needs its maintainer's agreement. Planned here as U1.
 
 ### Requirements
@@ -197,7 +197,7 @@ This plan covers the foundation: app nodes, Postgres, load balancer, shared file
   - `roles/loki/templates/config.yml.j2:43-48` (OTLP index labels)
   - `roles/prometheus/templates/prometheus.yml.j2` (job names, `instance` labels)
   - `roles/report/templates/risks.yml.j2:12-13` (arm64 tarball without plugins)
-- CS-Repro-Mattermost: https://github.com/coltoneshaw/CS-Repro-Mattermost — LDAP LDIF files, Keycloak realm and Postgres replica scripts to reuse in later plans.
+- CS-Repro-Mattermost: https://github.com/coltoneshaw/CS-Repro-Mattermost — LDAP LDIF files and a Keycloak realm to reuse in later plans. Its open issues (#10, #11, #13–#17, as of 2026-12-15) record known problems; the follow-on notes above take them into account.
 - Mattermost docs (`mattermost/docs` repo, `source/`):
   - `administration-guide/scale/high-availability-cluster-based-deployment.rst:34,214-220,399-404` (shared storage, `ReadOnlyConfig`)
   - `administration-guide/configure/configuration-in-your-database.rst`

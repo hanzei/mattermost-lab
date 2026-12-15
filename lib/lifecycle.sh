@@ -64,11 +64,13 @@ cmd_start() {
   print_access
 }
 
-tls_dir() { echo "${LAB_DIR}/.lab/tls"; }
+# Kept by ./lab reset, like the downloads, so a browser that trusts it once keeps
+# trusting it. Delete the folder to get a new one.
+tls_dir() { echo "${LAB_DIR}/.cache/tls"; }
 
-# nginx's self-signed certificate, made once and kept until ./lab reset. It is
-# made with nginx's own image, as the host user, so nothing but Docker is needed
-# and reset can delete it.
+# nginx's self-signed certificate. It is made with nginx's own image, as the host
+# user, so nothing but Docker is needed. It is not a CA (CA:FALSE), so trusting
+# it vouches for localhost and nginx and nothing else.
 make_certificate() {
   local dir
   dir="$(tls_dir)"
@@ -79,6 +81,7 @@ make_certificate() {
   compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "${dir}:/tls" --entrypoint openssl nginx \
     req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost,DNS:nginx -addext extendedKeyUsage=serverAuth \
+    -addext basicConstraints=critical,CA:FALSE -addext keyUsage=critical,digitalSignature \
     -keyout /tls/lab.key -out /tls/lab.crt > "${log}" 2>&1 \
     || die_with_log "${log}" "Creating nginx's certificate failed (log: .lab/logs/certificate.log)."
   chmod 600 "${dir}/lab.key"
@@ -96,9 +99,8 @@ cmd_reset() {
       find /data -mindepth 1 -delete || die "Clearing ${LAB_DIR}/data failed."
   fi
   rm -f "$(state_file)"
-  rm -rf "$(tls_dir)"
   rm -rf "${LAB_DIR}/.lab/logs"
-  say "Lab reset. Downloads in .cache/ were kept."
+  say "Lab reset. Downloads and nginx's certificate in .cache/ were kept."
 }
 
 cmd_status() {
@@ -117,6 +119,29 @@ cmd_status() {
   done
   echo
   print_access
+}
+
+# Trusts nginx's certificate for this user, so browsers stop warning. Opt-in,
+# because it changes the host's trust store.
+cmd_trust() {
+  local cert
+  cert="$(tls_dir)/lab.crt"
+  [[ -f "${cert}" ]] || die "There is no certificate yet. Run ./lab start first."
+  if [[ "$(uname -s)" == Darwin ]]; then
+    say "Adding ${cert} to your login keychain, trusted for TLS only. macOS asks for your password."
+    security add-trusted-cert -r trustRoot -p ssl -k "${HOME}/Library/Keychains/login.keychain-db" "${cert}" \
+      || die "Adding the certificate to the keychain failed."
+    say "Done. Safari and Chrome trust https://localhost:${MATTERMOST_PORT} now; restart them if they are open. Firefox has its own store, see the README."
+  else
+    cat <<EOF
+./lab trust only changes the macOS keychain. On Linux, trust the certificate in
+your browser's own store, for example for Chrome and Chromium:
+
+  certutil -d sql:\${HOME}/.pki/nssdb -A -t P,, -n golden-path-lab -i ${cert}
+
+The certificate is ${cert}. See the README for Firefox.
+EOF
+  fi
 }
 
 # Runs mmctl in local mode on the first app node, with a terminal when there is one

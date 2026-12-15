@@ -40,6 +40,10 @@ EOF
   chmod +x "${LAB}/bin/docker"
   mkdir -p "${LAB}/parthenon"
   touch "${LAB}/parthenon/install.sh"
+  printf '#!/bin/sh\necho "security $*" >> "%s"\n' "${CALLS}" > "${LAB}/bin/security"
+  # shellcheck disable=SC2016  # expanded by the fake uname, not here
+  printf '#!/bin/sh\necho "${FAKE_UNAME:-Darwin}"\n' > "${LAB}/bin/uname"
+  chmod +x "${LAB}/bin/security" "${LAB}/bin/uname"
   read -r MM_PORT HTTP_PORT GF_PORT PROM_PORT < <(free_ports 4)
   printf 'PARTHENON_DIR=%s\nMATTERMOST_PORT=%s\nMATTERMOST_HTTP_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\n' \
     "${LAB}/parthenon" "${MM_PORT}" "${HTTP_PORT}" "${GF_PORT}" "${PROM_PORT}" > "${LAB}/lab.env"
@@ -180,6 +184,8 @@ check "first start: no tarball settings without a build" \
 check "first start: pins the release" grep -q '^mattermost_version: "' "${LAB}/.lab/answers/mm-app-1.yml"
 check "first start: records the redirect port" grep -qx "MATTERMOST_HTTP_PORT=${HTTP_PORT}" "${LAB}/.lab/state.env"
 check "first start: makes the certificate once" test "$(count_lines "${CALLS}" 'entrypoint openssl nginx req')" -eq 1
+check "first start: the certificate is not a CA" grep -q 'entrypoint openssl.*basicConstraints=critical,CA:FALSE' "${CALLS}"
+check "first start: the certificate goes to .cache/tls" grep -q -- "-v ${LAB}/.cache/tls:/tls" "${CALLS}"
 check "first start: makes the certificate before starting containers" \
   test "$(grep -n 'entrypoint openssl' "${CALLS}" | cut -d: -f1)" -lt "$(grep -n ' up -d' "${CALLS}" | head -1 | cut -d: -f1)"
 check "first start: prints the HTTPS URL" contains "${OUT}" "https://localhost:${MM_PORT}"
@@ -191,14 +197,25 @@ check "first start: redirect points at MATTERMOST_PORT" \
 : > "${CALLS}"
 run_lab start
 check "second start: keeps the certificate" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 0
-rm "${LAB}/.lab/tls/lab.key"
+rm "${LAB}/.cache/tls/lab.key"
 : > "${CALLS}"
 run_lab start
 check "key missing: makes the certificate again" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 1
 run_lab reset
 check "reset: succeeds" test "${RC}" -eq 0
-check "reset: deletes the certificate" test ! -e "${LAB}/.lab/tls"
+check "reset: keeps the certificate" test -f "${LAB}/.cache/tls/lab.crt" -a -f "${LAB}/.cache/tls/lab.key"
+: > "${CALLS}"
 run_lab start
+check "start after reset: reuses the certificate" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 0
+run_lab trust
+check "trust on macOS: succeeds" test "${RC}" -eq 0
+check "trust on macOS: adds the certificate to the login keychain for TLS" \
+  grep -qF "security add-trusted-cert -r trustRoot -p ssl -k ${HOME}/Library/Keychains/login.keychain-db ${LAB}/.cache/tls/lab.crt" "${CALLS}"
+: > "${CALLS}"
+FAKE_UNAME=Linux run_lab trust
+check "trust elsewhere: succeeds" test "${RC}" -eq 0
+check "trust elsewhere: leaves the trust store alone" test "$(count_lines "${CALLS}" '^security')" -eq 0
+check "trust elsewhere: names the certificate" contains "${OUT}" "${LAB}/.cache/tls/lab.crt"
 check "first start: no password in the state file" test "$(count_lines "${LAB}/.lab/state.env" 'golden-path-db')" -eq 0
 echo "DB_PASSWORD=new-db-secret" >> "${LAB}/lab.env"
 run_lab start
@@ -280,6 +297,12 @@ export FAKE_NETWORKS='golden-path_lab 172.29.86.0/24\nother 172.29.87.0/24\n'
 run_lab start
 unset FAKE_NETWORKS
 check "own and neighbouring subnets: start succeeds" test "${RC}" -eq 0
+
+new_lab
+run_lab trust
+check "trust before any start: fails" test "${RC}" -ne 0
+check "trust before any start: says to start first" contains "${OUT}" "./lab start"
+check "trust before any start: leaves the trust store alone" test "$(count_lines "${CALLS}" '^security')" -eq 0
 
 new_lab
 run_lab mmctl user list --all

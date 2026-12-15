@@ -47,9 +47,9 @@ When it finishes, `./lab start` prints:
 | Grafana | http://localhost:13000 | `admin` / `admin` |
 | Prometheus | http://localhost:19090 | |
 
-The browser warns about Mattermost's certificate the first time, and again after
-each `./lab reset`, which makes a new one. Accept it, or trust `.lab/tls/lab.crt`
-in your browser.
+The browser warns about Mattermost's certificate until you trust it. On macOS,
+`./lab trust` adds it to your login keychain once (see
+[Trusting the certificate](#trusting-the-certificate)); or accept the warning.
 
 ## Commands
 
@@ -57,9 +57,10 @@ in your browser.
 |---|---|
 | `./lab start` | Creates or starts the lab. Installs only app nodes that aren't installed yet, seeds sample data once, checks every node joined the cluster, and starts the load. |
 | `./lab stop` | Stops every container. Data is kept. |
-| `./lab reset` | Deletes the lab's containers, volumes and `./data`. Downloads in `.cache/` are kept. |
+| `./lab reset` | Deletes the lab's containers, volumes and `./data`. Downloads and nginx's certificate in `.cache/` are kept. |
 | `./lab status` | Shows the containers, which app nodes are installed, and the URLs. |
 | `./lab mmctl …` | Runs `mmctl --local` on the first app node, e.g. `./lab mmctl user list`. No login needed. |
+| `./lab trust` | Trusts nginx's certificate in your macOS login keychain, so browsers stop warning. Asks for your password. Elsewhere it prints the steps. |
 
 ## Settings
 
@@ -117,7 +118,7 @@ echo 'MATTERMOST_TARBALL=.cache/builds/mattermost-enterprise-linux-amd64.tar.gz'
 2. Generates the per-node files in `.lab/` from `NODE_COUNT`: the app node
    services, Prometheus targets and nginx upstreams, plus nginx's HTTP redirect.
    On the first start it makes nginx's self-signed certificate, for `localhost`
-   and `nginx`, in `.lab/tls/` with nginx's image; it is kept until `./lab reset`.
+   and `nginx`, in `.cache/tls/` with nginx's image. `./lab reset` keeps it.
 3. Starts the stock services and the app nodes. App nodes are never recreated,
    since that would throw away their install.
 4. Checks every node can read, write and delete in the shared data directory.
@@ -162,6 +163,25 @@ nodes aren't reinstalled; run `./lab reset` first, or delete a node's marker
 (`docker exec golden-path-mm-app-2-1 rm /var/lib/golden-path/installed`) to reinstall
 just that node on the next start.
 
+## Trusting the certificate
+
+nginx's certificate is self-signed, valid for `localhost` and `nginx` for 825
+days, and is not a CA, so trusting it vouches for the lab and nothing else. It
+lives in `.cache/tls/` and survives `./lab reset`, so you trust it once.
+
+- **macOS, Safari and Chrome:** run `./lab trust`. It adds `.cache/tls/lab.crt`
+  to your login keychain, trusted for TLS, and macOS asks for your password.
+  Restart the browser if it was open.
+- **Firefox:** it keeps its own store. Accept the warning once and Firefox
+  remembers the exception, or import `.cache/tls/lab.crt` under Settings >
+  Privacy & Security > Certificates > View Certificates > Servers.
+- **Linux, Chrome and Chromium:** `./lab trust` prints the `certutil` command
+  for your browser's store.
+
+To get a new certificate, stop the lab, delete `.cache/tls/` and run
+`./lab start`. Then remove the old one from Keychain Access (it is named
+`localhost`) and run `./lab trust` again.
+
 ## Troubleshooting
 
 - **The cluster check fails and Mattermost says the license is a test license.**
@@ -175,9 +195,9 @@ just that node on the next start.
 - **Node Exporter shows the same numbers for every node.** node_exporter runs
   inside each node container, so it reports the whole Docker VM. The dashboard
   still lists every node.
-- **The browser warns about the certificate.** Expected on the first start and
-  after each reset: the certificate is self-signed and new every reset. Inside the
-  lab, the load and the tests trust only that certificate, with verification on.
+- **The browser warns about the certificate.** Expected until you trust it; see
+  [Trusting the certificate](#trusting-the-certificate). Inside the lab, the load
+  and the tests trust only that certificate, with verification on.
 - **No HSTS header.** The golden path sends `Strict-Transport-Security`; the lab
   doesn't. HSTS covers the whole `localhost` host name, so a browser that trusted
   the lab's certificate would force HTTPS on every local dev server for two years.

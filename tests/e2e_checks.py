@@ -28,7 +28,7 @@ GRAFANA_HEADERS = {"Authorization": "Basic " + base64.b64encode(GRAFANA_AUTH.enc
 SYSADMIN = {"login_id": "sysadmin", "password": "Sys@dmin-sample1"}
 DASHBOARDS = "/repo/config/grafana/dashboards"
 NGINX = "https://nginx"
-LAB_CERT = "/repo/.lab/tls/lab.crt"
+LAB_CERT = "/repo/.cache/tls/lab.crt"
 
 
 def lab_tls():

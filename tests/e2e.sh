@@ -67,7 +67,9 @@ http_check() {
     -e "MATTERMOST_PORT=${MATTERMOST_PORT}" \
     -v "${REPO_DIR}:/repo:ro" "${PYTHON_IMAGE}" python3 /repo/tests/e2e_checks.py "$@"
 }
-cert_sum() { cksum < "${REPO_DIR}/.lab/tls/lab.crt"; }
+cert_sum() { cksum < "${REPO_DIR}/.cache/tls/lab.crt"; }
+# Trusting it in a browser must vouch for nothing but the lab.
+cert_not_ca() { docker exec "${COMPOSE_PROJECT_NAME}-nginx-1" openssl x509 -in /etc/nginx/tls/lab.crt -noout -text | grep -q 'CA:FALSE'; }
 psql_lab() { docker exec -i "${COMPOSE_PROJECT_NAME}-postgres-1" psql -U mmuser -d mattermost -tAc "$1"; }
 
 systemd_ok() {
@@ -162,6 +164,7 @@ check "Plain HTTP redirects permanently to HTTPS" http_check http-redirect
 check "nginx accepts TLS 1.2 and TLS 1.3" http_check tls-versions
 check "nginx speaks HTTP/2" http_check http2
 check "nginx sends no HSTS header" http_check no-hsts
+check "The certificate is not a CA" cert_not_ca
 check "The load reaches nginx over HTTPS" http_check loki '{service_name="nginx"} != "Python-urllib"' '"scheme":"https"'
 check "Grafana data sources" http_check grafana-datasources
 check "Grafana lists every committed dashboard" http_check grafana-dashboards
@@ -260,7 +263,7 @@ PHASE_NOTE="fresh after reset"
 run_lab start
 check "Fresh three-node start succeeds" lab_ok
 check "All three nodes formed one cluster" lab_said "3 nodes in the cluster"
-check "Reset brings a new certificate" test "$(cert_sum)" != "${CERT_BEFORE_RESET}"
+check "The certificate survives a reset" test "$(cert_sum)" == "${CERT_BEFORE_RESET}"
 check "nginx serves it after the reset" http_check login-through-nginx
 check "The post from before the reset is gone" http_check post "$(node_ip 1)" "${POST_ID}" absent
 check "The uploaded file from before the reset is gone" file_was_removed "${FILE_ID}" "${DATA_FILE}"

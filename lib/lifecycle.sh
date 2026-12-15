@@ -97,6 +97,14 @@ cmd_status() {
   print_access
 }
 
+# Runs mmctl in local mode on the first app node, with a terminal when there is one
+# so that mmctl can ask for confirmation.
+cmd_mmctl() {
+  local opts=(-w /tmp -e "MMCTL_LOCAL_SOCKET_PATH=${LOCAL_SOCKET}")
+  [[ -t 0 && -t 1 ]] || opts=(-T "${opts[@]}")
+  compose exec "${opts[@]}" "$(node_name 1)" "${MMCTL}" --local "$@"
+}
+
 print_access() {
   cat <<EOF
 Mattermost  http://localhost:${MATTERMOST_PORT}  (sysadmin / Sys@dmin-sample1)

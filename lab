@@ -6,6 +6,7 @@
 #   ./lab stop     stop every container, keeping all data
 #   ./lab reset    delete the lab's containers and data (downloads are kept)
 #   ./lab status   show containers, app node installs and URLs
+#   ./lab mmctl …  run mmctl in local mode on the first app node
 #
 # Settings live in lab.env (see lab.env.example). Needs only Docker with Compose v2.
 set -euo pipefail
@@ -32,7 +33,7 @@ die_with_log() { tail -n 20 "$1" >&2; shift; die "$@"; }
 # shellcheck source=lib/seed.sh
 . "${LAB_DIR}/lib/seed.sh"
 
-usage() { sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
 main() {
   case "${1:-}" in
@@ -40,6 +41,7 @@ main() {
     stop) load_settings; cmd_stop ;;
     reset) load_settings; cmd_reset ;;
     status) load_settings; cmd_status ;;
+    mmctl) load_settings; shift; cmd_mmctl "$@" ;;
     -h|--help|help) usage ;;
     *) usage >&2; exit 2 ;;
   esac

@@ -203,6 +203,12 @@ run_lab start
 unset FAKE_NETWORKS
 check "own and neighbouring subnets: start succeeds" test "${RC}" -eq 0
 
+new_lab
+run_lab mmctl user list --all
+check "mmctl: succeeds" test "${RC}" -eq 0
+check "mmctl: runs local mode on the first node" \
+  grep -q "exec -T -w /tmp -e MMCTL_LOCAL_SOCKET_PATH=/var/tmp/mattermost_local.socket mm-app-1 /opt/mattermost/bin/mmctl --local user list --all$" "${CALLS}"
+
 cat > "${WORK}/dashboard_refs.py" <<'PY'
 import json, sys
 allowed = {"prometheus", "loki", "grafana", "-- Grafana --", "__expr__"}

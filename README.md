@@ -52,6 +52,7 @@ When it finishes, `./lab start` prints:
 | `./lab stop` | Stops every container. Data is kept. |
 | `./lab reset` | Deletes the lab's containers, volumes and `./data`. Downloads in `.cache/` are kept. |
 | `./lab status` | Shows the containers, which app nodes are installed, and the URLs. |
+| `./lab mmctl …` | Runs `mmctl --local` on the first app node, e.g. `./lab mmctl user list`. No login needed. |
 
 ## Settings
 

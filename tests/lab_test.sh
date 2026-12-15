@@ -32,6 +32,7 @@ case "\$*" in
   "network inspect"*) printf '%b' "\${FAKE_NETWORKS:-bridge 172.17.0.0/16\n}" ;;
   *"systemctl is-system-running") echo running ;;
   *"/api/v4/users/username/sysadmin") echo '{"username":"sysadmin"}' ;;
+  *"config set EmailSettings.SMTPServer"*) [[ -z "\${FAKE_EMAIL_FAIL:-}" ]] || { echo "email settings refused" >&2; exit 1; } ;;
   *"token generate sysadmin lab") echo 'WARN[0000] a compose warning: on stderr' >&2; echo "\${FAKE_TOKEN_OUT:-a1b2c3d4e5f6g7h8i9j0k1l2m3: lab}" ;;
   *"--entrypoint openssl"*) for a in "\$@"; do case "\${a}" in *:/tls) touch "\${a%:/tls}/lab.crt" "\${a%:/tls}/lab.key" ;; esac; done ;;
   *"for f; do"*) for a in "\$@"; do case "\${a}" in *.lab-probe-*) echo "\${a##*.lab-probe-}" ;; esac; done ;;
@@ -186,6 +187,22 @@ check "first start: pins the release" grep -q '^mattermost_version: "' "${LAB}/.
 check "first start: turns on personal access tokens before making the token" \
   test "$(grep -n 'config set ServiceSettings.EnableUserAccessTokens true' "${CALLS}" | cut -d: -f1)" \
     -lt "$(grep -n 'token generate sysadmin lab' "${CALLS}" | cut -d: -f1)"
+email_settings=(
+  "EmailSettings.SMTPServer inbucket"
+  "EmailSettings.SMTPPort 10025"
+  "EmailSettings.SendEmailNotifications true"
+  "EmailSettings.EnableSMTPAuth false"
+  "EmailSettings.ConnectionSecurity "
+  "ServiceSettings.EnableEmailInvitations true"
+)
+for setting in "${email_settings[@]}"; do
+  check "first start: sets ${setting% *} for the inbox" grep -q -- "mm-app-1 .*mmctl --local config set ${setting}\$" "${CALLS}"
+done
+check "first start: sets email after the token and before the cluster check" \
+  test "$(grep -n 'token generate sysadmin lab' "${CALLS}" | cut -d: -f1)" \
+    -lt "$(grep -n 'config set EmailSettings.SMTPServer' "${CALLS}" | cut -d: -f1)" \
+    -a "$(grep -n 'config set ServiceSettings.EnableEmailInvitations' "${CALLS}" | cut -d: -f1)" \
+    -lt "$(grep -n 'python3 - mm-app-1' "${CALLS}" | cut -d: -f1)"
 token="${LAB}/.lab/sysadmin.token"
 check "first start: saves only the token" test "$(cat "${token}" 2>/dev/null)" == "a1b2c3d4e5f6g7h8i9j0k1l2m3"
 check "first start: the token file is private" test -n "$(find "${token}" -perm 600 2>/dev/null)"
@@ -207,6 +224,7 @@ check "first start: redirect points at MATTERMOST_PORT" \
 run_lab start
 check "second start: keeps the certificate" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 0
 check "second start: keeps the token" test "$(count_lines "${CALLS}" 'token generate')" -eq 0
+check "second start: sets the email settings again" test "$(count_lines "${CALLS}" 'config set EmailSettings\.\|config set ServiceSettings.EnableEmailInvitations')" -eq 6
 rm "${LAB}/.cache/tls/lab.key"
 : > "${CALLS}"
 run_lab start
@@ -240,6 +258,13 @@ FAKE_TOKEN_OUT="something else: lab" run_lab start
 check "no token from mmctl: start fails" test "${RC}" -ne 0
 check "no token from mmctl: says so" contains "${OUT}" "mmctl printed no token for sysadmin"
 check "no token from mmctl: saves nothing" test ! -e "${LAB}/.lab/sysadmin.token"
+
+new_lab
+add_license
+FAKE_EMAIL_FAIL=1 run_lab start
+check "email settings refused: start fails" test "${RC}" -ne 0
+check "email settings refused: points at the log" contains "${OUT}" ".lab/logs/email.log"
+check "email settings refused: shows the log" contains "${OUT}" "email settings refused"
 
 new_lab
 add_license

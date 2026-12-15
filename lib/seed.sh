@@ -11,6 +11,7 @@ finish_start() {
   phase_start "Seeding sample data"
   seed_sample_data
   create_token
+  set_email_settings
   phase_end
 
   phase_start "Checking the cluster"
@@ -99,6 +100,26 @@ create_token() {
   [[ "${token}" =~ ^[a-z0-9]{26}$ ]] || die "mmctl printed no token for sysadmin: ${out}"
   (umask 077 && echo "${token}" > "${file}")
   echo "    token for sysadmin saved in .lab/sysadmin.token"
+}
+
+# Points every node's mail at Inbucket. Config lives in the database, so writing
+# it through node 1 reaches every node. It runs on every start, so a lab from
+# before Inbucket gets email too, and an SMTP change made in the System Console
+# is put back.
+set_email_settings() {
+  local log="${LAB_DIR}/.lab/logs/email.log" setting
+  : > "${log}"
+  for setting in \
+    "EmailSettings.SMTPServer inbucket" \
+    "EmailSettings.SMTPPort 10025" \
+    "EmailSettings.SendEmailNotifications true" \
+    "EmailSettings.EnableSMTPAuth false" \
+    "EmailSettings.ConnectionSecurity " \
+    "ServiceSettings.EnableEmailInvitations true"; do
+    in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local config set "${setting%% *}" "${setting#* }" >> "${log}" 2>&1 \
+      || die_with_log "${log}" "Pointing Mattermost's email at Inbucket failed (log: .lab/logs/email.log)."
+  done
+  echo "    email goes to Inbucket"
 }
 
 check_cluster() {

@@ -10,6 +10,7 @@ finish_start() {
 
   phase_start "Seeding sample data"
   seed_sample_data
+  create_token
   phase_end
 
   phase_start "Checking the cluster"
@@ -75,6 +76,29 @@ seed_sample_data() {
     sleep 5
   done
   die "The sample data import didn't finish within 10 minutes (last status: ${status:-unknown})."
+}
+
+token_file() { echo "${LAB_DIR}/.lab/sysadmin.token"; }
+
+# One personal access token for sysadmin, for curl and scripts. ./lab reset
+# deletes the file along with the database the token lives in. Tokens are turned
+# on here rather than in Parthenon's answers so that labs installed before
+# this get them too.
+create_token() {
+  local file log out token
+  file="$(token_file)"
+  [[ -s "${file}" ]] && return 0
+  log="${LAB_DIR}/.lab/logs/token.log"
+  in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local config set ServiceSettings.EnableUserAccessTokens true > "${log}" 2>&1 \
+    || die_with_log "${log}" "Turning on personal access tokens failed (log: .lab/logs/token.log)."
+  # Only stdout: warnings on stderr must not end up in the token.
+  out="$(in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local token generate sysadmin lab 2>> "${log}")" \
+    || die_with_log "${log}" "Creating a token for sysadmin failed (log: .lab/logs/token.log)."
+  # mmctl prints "<token>: <description>"; a token is a 26-character Mattermost ID.
+  token="${out%%:*}"
+  [[ "${token}" =~ ^[a-z0-9]{26}$ ]] || die "mmctl printed no token for sysadmin: ${out}"
+  (umask 077 && echo "${token}" > "${file}")
+  echo "    token for sysadmin saved in .lab/sysadmin.token"
 }
 
 check_cluster() {

@@ -68,6 +68,7 @@ http_check() {
     -v "${REPO_DIR}:/repo:ro" "${PYTHON_IMAGE}" python3 /repo/tests/e2e_checks.py "$@"
 }
 cert_sum() { cksum < "${REPO_DIR}/.cache/tls/lab.crt"; }
+token_sum() { cksum < "${REPO_DIR}/.lab/sysadmin.token"; }
 # Trusting it in a browser must vouch for nothing but the lab.
 cert_not_ca() { docker exec "${COMPOSE_PROJECT_NAME}-nginx-1" openssl x509 -in /etc/nginx/tls/lab.crt -noout -text | grep -q 'CA:FALSE'; }
 psql_lab() { docker exec -i "${COMPOSE_PROJECT_NAME}-postgres-1" psql -U mmuser -d mattermost -tAc "$1"; }
@@ -159,6 +160,8 @@ done
 check "Config lives in one active database row" one_active_config
 check "The tarball was downloaded once" one_tarball
 check "sysadmin logs in through nginx over HTTPS; sample teams exist" http_check login-through-nginx
+check "sysadmin's saved token works through nginx over HTTPS" http_check token-through-nginx
+check "Start prints the token" lab_said "sysadmin token: $(cat "${REPO_DIR}/.lab/sysadmin.token" 2>/dev/null)"
 check "Without the lab's certificate, nginx fails verification" http_check nginx-untrusted
 check "Plain HTTP redirects permanently to HTTPS" http_check http-redirect
 check "nginx accepts TLS 1.2 and TLS 1.3" http_check tls-versions
@@ -193,6 +196,7 @@ POST_ID="$(http_check create-post "$(node_ip 1)" 2>/dev/null | sed -n 's/^POST_I
 # Five seconds back, so every post up to the cutoff has committed.
 CUTOFF_MS="$(psql_lab 'SELECT ((extract(epoch FROM now()) - 5) * 1000)::bigint')"
 CERT_BEFORE_STOP="$(cert_sum)"
+TOKEN_BEFORE_STOP="$(token_sum)"
 POSTS_BEFORE="$(post_count "${CUTOFF_MS}")"
 STOP_T0=$(date +%s)
 run_lab stop
@@ -205,6 +209,7 @@ check "Start after stop doesn't seed again" lab_said "sample data already there"
 check "The post made before the stop is still there" http_check post "$(node_ip 1)" "${POST_ID}" present
 check "Post count unchanged by the restart" test "$(post_count "${CUTOFF_MS}")" == "${POSTS_BEFORE}"
 check "The certificate survives stop and start" test "$(cert_sum)" == "${CERT_BEFORE_STOP}"
+check "The token survives stop and start" test "$(token_sum)" == "${TOKEN_BEFORE_STOP}"
 
 echo "== An interrupted install is retried on the next start"
 in_node 2 rm -f "${INSTALLED_MARKER}"
@@ -257,6 +262,7 @@ echo "== Reset clears everything"
 DATA_FILE=""
 [[ -n "${FILE_ID}" ]] && DATA_FILE="$(find "${REPO_DIR}/data" -path "*${FILE_ID}*" -type f 2>/dev/null | head -1)"
 CERT_BEFORE_RESET="$(cert_sum)"
+TOKEN_BEFORE_RESET="$(token_sum)"
 run_lab reset
 use_settings "NODE_COUNT=3"
 PHASE_NOTE="fresh after reset"
@@ -265,6 +271,8 @@ check "Fresh three-node start succeeds" lab_ok
 check "All three nodes formed one cluster" lab_said "3 nodes in the cluster"
 check "The certificate survives a reset" test "$(cert_sum)" == "${CERT_BEFORE_RESET}"
 check "nginx serves it after the reset" http_check login-through-nginx
+check "Reset gives sysadmin a new token" test "$(token_sum)" != "${TOKEN_BEFORE_RESET}"
+check "The new token works through nginx" http_check token-through-nginx
 check "The post from before the reset is gone" http_check post "$(node_ip 1)" "${POST_ID}" absent
 check "The uploaded file from before the reset is gone" file_was_removed "${FILE_ID}" "${DATA_FILE}"
 observability_checks

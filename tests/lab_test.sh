@@ -32,6 +32,7 @@ case "\$*" in
   "network inspect"*) printf '%b' "\${FAKE_NETWORKS:-bridge 172.17.0.0/16\n}" ;;
   *"systemctl is-system-running") echo running ;;
   *"/api/v4/users/username/sysadmin") echo '{"username":"sysadmin"}' ;;
+  *"token generate sysadmin lab") echo 'WARN[0000] a compose warning: on stderr' >&2; echo "\${FAKE_TOKEN_OUT:-a1b2c3d4e5f6g7h8i9j0k1l2m3: lab}" ;;
   *"--entrypoint openssl"*) for a in "\$@"; do case "\${a}" in *:/tls) touch "\${a%:/tls}/lab.crt" "\${a%:/tls}/lab.key" ;; esac; done ;;
   *"for f; do"*) for a in "\$@"; do case "\${a}" in *.lab-probe-*) echo "\${a##*.lab-probe-}" ;; esac; done ;;
 esac
@@ -182,6 +183,13 @@ check "first start: succeeds" test "${RC}" -eq 0
 check "first start: no tarball settings without a build" \
   test "$(count_lines "${LAB}/.lab/answers/mm-app-1.yml" 'mattermost_tarball\|mattermost_sha256')" -eq 0
 check "first start: pins the release" grep -q '^mattermost_version: "' "${LAB}/.lab/answers/mm-app-1.yml"
+check "first start: turns on personal access tokens before making the token" \
+  test "$(grep -n 'config set ServiceSettings.EnableUserAccessTokens true' "${CALLS}" | cut -d: -f1)" \
+    -lt "$(grep -n 'token generate sysadmin lab' "${CALLS}" | cut -d: -f1)"
+token="${LAB}/.lab/sysadmin.token"
+check "first start: saves only the token" test "$(cat "${token}" 2>/dev/null)" == "a1b2c3d4e5f6g7h8i9j0k1l2m3"
+check "first start: the token file is private" test -n "$(find "${token}" -perm 600 2>/dev/null)"
+check "first start: prints the token" contains "${OUT}" "a1b2c3d4e5f6g7h8i9j0k1l2m3"
 check "first start: records the redirect port" grep -qx "MATTERMOST_HTTP_PORT=${HTTP_PORT}" "${LAB}/.lab/state.env"
 check "first start: makes the certificate once" test "$(count_lines "${CALLS}" 'entrypoint openssl nginx req')" -eq 1
 check "first start: the certificate is not a CA" grep -q 'entrypoint openssl.*basicConstraints=critical,CA:FALSE' "${CALLS}"
@@ -197,6 +205,7 @@ check "first start: redirect points at MATTERMOST_PORT" \
 : > "${CALLS}"
 run_lab start
 check "second start: keeps the certificate" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 0
+check "second start: keeps the token" test "$(count_lines "${CALLS}" 'token generate')" -eq 0
 rm "${LAB}/.cache/tls/lab.key"
 : > "${CALLS}"
 run_lab start
@@ -204,6 +213,7 @@ check "key missing: makes the certificate again" test "$(count_lines "${CALLS}" 
 run_lab reset
 check "reset: succeeds" test "${RC}" -eq 0
 check "reset: keeps the certificate" test -f "${LAB}/.cache/tls/lab.crt" -a -f "${LAB}/.cache/tls/lab.key"
+check "reset: deletes the token" test ! -e "${token}"
 : > "${CALLS}"
 run_lab start
 check "start after reset: reuses the certificate" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 0
@@ -222,6 +232,13 @@ run_lab start
 check "changed password: start fails" test "${RC}" -ne 0
 check "changed password: names the setting" contains "${OUT}" "DB_PASSWORD changed"
 check "changed password: doesn't print it" test "${OUT}" == "${OUT/new-db-secret/}"
+
+new_lab
+add_license
+FAKE_TOKEN_OUT="something else: lab" run_lab start
+check "no token from mmctl: start fails" test "${RC}" -ne 0
+check "no token from mmctl: says so" contains "${OUT}" "mmctl printed no token for sysadmin"
+check "no token from mmctl: saves nothing" test ! -e "${LAB}/.lab/sysadmin.token"
 
 new_lab
 add_license

@@ -29,6 +29,7 @@ SYSADMIN = {"login_id": "sysadmin", "password": "Sys@dmin-sample1"}
 DASHBOARDS = "/repo/config/grafana/dashboards"
 NGINX = "https://nginx"
 LAB_CERT = "/repo/.cache/tls/lab.crt"
+TOKEN_FILE = "/repo/.lab/sysadmin.token"
 
 
 def lab_tls():
@@ -202,6 +203,16 @@ def check_login_through_nginx():
     return len(teams) >= 2, "teams: %s" % [t["name"] for t in teams]
 
 
+def check_token_through_nginx():
+    """The token ./lab start saved authenticates as sysadmin through nginx over HTTPS."""
+    with open(TOKEN_FILE) as f:
+        token = f.read().strip()
+    status, _, me = http("GET", NGINX + "/api/v4/users/me",
+                         headers={"Authorization": "Bearer " + token}, context=lab_tls())
+    username = me.get("username") if isinstance(me, dict) else None
+    return status == 200 and username == "sysadmin", "HTTP %s, user %s" % (status, username)
+
+
 def check_nginx_untrusted():
     """Without the lab's certificate, the connection fails verification."""
     try:
@@ -316,6 +327,7 @@ CHECKS = {
     "grafana-dashboards": check_grafana_dashboards,
     "dashboard-variable": check_dashboard_variable,
     "login-through-nginx": check_login_through_nginx,
+    "token-through-nginx": check_token_through_nginx,
     "nginx-untrusted": check_nginx_untrusted,
     "http-redirect": check_http_redirect,
     "tls-versions": check_tls_versions,

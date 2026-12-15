@@ -47,6 +47,14 @@ When it finishes, `./lab start` prints:
 | Grafana | http://localhost:13000 | `admin` / `admin` |
 | Prometheus | http://localhost:19090 | |
 
+It also prints a personal access token for `sysadmin`, saved in
+`.lab/sysadmin.token`, for curl and scripts:
+
+```sh
+curl --cacert .cache/tls/lab.crt -H "Authorization: Bearer $(cat .lab/sysadmin.token)" \
+  https://localhost:18065/api/v4/users/me
+```
+
 The browser warns about Mattermost's certificate until you trust it. On macOS,
 `./lab trust` adds it to your login keychain once (see
 [Trusting the certificate](#trusting-the-certificate)); or accept the warning.
@@ -127,8 +135,9 @@ echo 'MATTERMOST_TARBALL=.cache/builds/mattermost-enterprise-linux-amd64.tar.gz'
    node counts as installed once `install.sh` succeeds there; a failed or
    interrupted node is retried on the next start.
 6. Waits for every node to answer, seeds sample data with `mmctl sampledata`
-   (once per database), checks the cluster status lists every node with one
-   config, and starts the load.
+   (once per database), creates the `sysadmin` token if `.lab/sysadmin.token`
+   doesn't exist (`./lab reset` deletes it), checks the cluster status lists
+   every node with one config, and starts the load.
 
 ## Expected start times
 

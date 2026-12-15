@@ -98,7 +98,7 @@ cmd_reset() {
     docker run --rm --platform linux/amd64 -v "${LAB_DIR}/data:/data" "$(node_base_image)" \
       find /data -mindepth 1 -delete || die "Clearing ${LAB_DIR}/data failed."
   fi
-  rm -f "$(state_file)"
+  rm -f "$(state_file)" "$(token_file)"
   rm -rf "${LAB_DIR}/.lab/logs"
   say "Lab reset. Downloads and nginx's certificate in .cache/ were kept."
 }
@@ -156,6 +156,11 @@ print_access() {
   cat <<EOF
 Mattermost  https://localhost:${MATTERMOST_PORT}  (sysadmin / Sys@dmin-sample1)
             http://localhost:${MATTERMOST_HTTP_PORT} redirects there
+EOF
+  if [[ -s "$(token_file)" ]]; then
+    echo "            sysadmin token: $(cat "$(token_file)")"
+  fi
+  cat <<EOF
 Grafana     http://localhost:${GRAFANA_PORT}  (admin / ${GRAFANA_ADMIN_PASSWORD})
 Prometheus  http://localhost:${PROMETHEUS_PORT}
 EOF

@@ -163,5 +163,6 @@ EOF
   cat <<EOF
 Grafana     http://localhost:${GRAFANA_PORT}  (admin / ${GRAFANA_ADMIN_PASSWORD})
 Prometheus  http://localhost:${PROMETHEUS_PORT}
+Inbucket    http://localhost:${INBUCKET_PORT}  (every email Mattermost sends)
 EOF
 }

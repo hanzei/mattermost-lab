@@ -15,6 +15,9 @@ evaluation environment for Mattermost engineers, not a customer demo.
   Postgres and nginx exporters and a log collector for Postgres and nginx.
 - Grafana starts with the published Mattermost, Node Exporter, PostgreSQL and
   NGINX dashboards loaded.
+- Every email Mattermost sends (invites, password resets, notifications) goes to
+  an [Inbucket](https://inbucket.org) container with a web inbox; nothing leaves
+  your machine.
 - A light, steady load (mattermost-load-test-ng) runs through nginx from startup,
   so the dashboards show real traffic.
 
@@ -46,6 +49,7 @@ When it finishes, `./lab start` prints:
 | Redirect to Mattermost | http://localhost:18080 | |
 | Grafana | http://localhost:13000 | `admin` / `admin` |
 | Prometheus | http://localhost:19090 | |
+| Inbucket, the lab's mail | http://localhost:19001 | |
 
 It also prints a personal access token for `sysadmin`, saved in
 `.lab/sysadmin.token`, for curl and scripts:
@@ -83,7 +87,7 @@ gitignored and wins over the example.
 | `MATTERMOST_SERVICE_ENVIRONMENT` | production | `test` for an internal test license; Mattermost accepts only licenses signed for its environment. Needs `./lab reset` to change. |
 | `PARTHENON_REPO`, `PARTHENON_REF` | | The Parthenon commit to install with, downloaded once into `.cache/parthenon/`. |
 | `PARTHENON_DIR` | empty | A local Parthenon checkout to use instead, e.g. to test a Parthenon change. |
-| `MATTERMOST_PORT`, `GRAFANA_PORT`, `PROMETHEUS_PORT` | 18065, 13000, 19090 | Bound to 127.0.0.1. Need `./lab reset` to change. Mattermost is HTTPS only. |
+| `MATTERMOST_PORT`, `GRAFANA_PORT`, `PROMETHEUS_PORT`, `INBUCKET_PORT` | 18065, 13000, 19090, 19001 | Bound to 127.0.0.1. Need `./lab reset` to change. Mattermost is HTTPS only. |
 | `MATTERMOST_HTTP_PORT` | 18080 | Plain HTTP, redirected to `https://localhost:<MATTERMOST_PORT>`. Bound to 127.0.0.1. Needs `./lab reset` to change. |
 | `LAB_SUBNET` | 172.29.86.0/24 | Must not overlap another Docker network. Needs `./lab reset` to change. |
 | `DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD` | | Lab-local. Postgres and Grafana take them only when their data is created, so they need `./lab reset` to change. |
@@ -136,8 +140,11 @@ echo 'MATTERMOST_TARBALL=.cache/builds/mattermost-enterprise-linux-amd64.tar.gz'
    interrupted node is retried on the next start.
 6. Waits for every node to answer, seeds sample data with `mmctl sampledata`
    (once per database), creates the `sysadmin` token if `.lab/sysadmin.token`
-   doesn't exist (`./lab reset` deletes it), checks the cluster status lists
-   every node with one config, and starts the load.
+   doesn't exist (`./lab reset` deletes it), points every node's SMTP at
+   Inbucket and turns on email notifications and invitations, checks the
+   cluster status lists every node with one config, and starts the load. The
+   SMTP settings are set on every start, so an SMTP change made in the System
+   Console is undone by the next `./lab start`.
 
 ## Expected start times
 

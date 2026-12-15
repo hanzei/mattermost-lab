@@ -215,6 +215,7 @@ check "first start: the certificate goes to .cache/tls" grep -q -- "-v ${LAB}/.c
 check "first start: makes the certificate before starting containers" \
   test "$(grep -n 'entrypoint openssl' "${CALLS}" | cut -d: -f1)" -lt "$(grep -n ' up -d' "${CALLS}" | head -1 | cut -d: -f1)"
 check "first start: prints the HTTPS URL" contains "${OUT}" "https://localhost:${MM_PORT}"
+check "first start: prints the inbox URL" contains "${OUT}" "http://localhost:${INBOX_PORT}"
 check "first start: prints the redirect port" contains "${OUT}" "http://localhost:${HTTP_PORT} redirects"
 redirect="${LAB}/.lab/nginx/redirect.conf"
 check "first start: redirect listens on 80" grep -qx '    listen 80;' "${redirect}"
@@ -229,6 +230,8 @@ rm "${LAB}/.cache/tls/lab.key"
 : > "${CALLS}"
 run_lab start
 check "key missing: makes the certificate again" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 1
+run_lab status
+check "status: prints the inbox URL" contains "${OUT}" "http://localhost:${INBOX_PORT}"
 run_lab reset
 check "reset: succeeds" test "${RC}" -eq 0
 check "reset: keeps the certificate" test -f "${LAB}/.cache/tls/lab.crt" -a -f "${LAB}/.cache/tls/lab.key"

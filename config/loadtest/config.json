@@ -1,7 +1,7 @@
 {
   "ConnectionConfiguration": {
-    "ServerURL": "http://nginx",
-    "WebSocketURL": "ws://nginx",
+    "ServerURL": "https://nginx",
+    "WebSocketURL": "wss://nginx",
     "AdminEmail": "sysadmin@sample.mattermost.com",
     "AdminPassword": "Sys@dmin-sample1"
   },

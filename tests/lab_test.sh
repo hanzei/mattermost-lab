@@ -32,6 +32,7 @@ case "\$*" in
   "network inspect"*) printf '%b' "\${FAKE_NETWORKS:-bridge 172.17.0.0/16\n}" ;;
   *"systemctl is-system-running") echo running ;;
   *"/api/v4/users/username/sysadmin") echo '{"username":"sysadmin"}' ;;
+  *"--entrypoint openssl"*) for a in "\$@"; do case "\${a}" in *:/tls) touch "\${a%:/tls}/lab.crt" "\${a%:/tls}/lab.key" ;; esac; done ;;
   *"for f; do"*) for a in "\$@"; do case "\${a}" in *.lab-probe-*) echo "\${a##*.lab-probe-}" ;; esac; done ;;
 esac
 exit 0
@@ -39,15 +40,23 @@ EOF
   chmod +x "${LAB}/bin/docker"
   mkdir -p "${LAB}/parthenon"
   touch "${LAB}/parthenon/install.sh"
-  read -r MM_PORT GF_PORT PROM_PORT < <(free_ports 3)
-  printf 'PARTHENON_DIR=%s\nMATTERMOST_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\n' \
-    "${LAB}/parthenon" "${MM_PORT}" "${GF_PORT}" "${PROM_PORT}" > "${LAB}/lab.env"
+  read -r MM_PORT HTTP_PORT GF_PORT PROM_PORT < <(free_ports 4)
+  printf 'PARTHENON_DIR=%s\nMATTERMOST_PORT=%s\nMATTERMOST_HTTP_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\n' \
+    "${LAB}/parthenon" "${MM_PORT}" "${HTTP_PORT}" "${GF_PORT}" "${PROM_PORT}" > "${LAB}/lab.env"
 }
 
+# A state file as an existing lab wrote it.
 seed_state() {
+  seed_pre_https_state "$1"
+  echo "MATTERMOST_HTTP_PORT=${HTTP_PORT}" >> "${LAB}/.lab/state.env"
+}
+
+# A state file as a lab created before HTTPS wrote it: no MATTERMOST_HTTP_PORT.
+seed_pre_https_state() {
   mkdir -p "${LAB}/.lab"
-  printf 'MATTERMOST_VERSION=%s\nMATTERMOST_SERVICE_ENVIRONMENT=production\nLAB_SUBNET=172.29.86.0/24\nMATTERMOST_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\n' \
-    "$1" "${MM_PORT}" "${GF_PORT}" "${PROM_PORT}" > "${LAB}/.lab/state.env"
+  printf 'MATTERMOST_VERSION=%s\nMATTERMOST_SERVICE_ENVIRONMENT=production\nLAB_SUBNET=172.29.86.0/24\nMATTERMOST_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\nDB_PASSWORD=%s\nGRAFANA_ADMIN_PASSWORD=%s\n' \
+    "$1" "${MM_PORT}" "${GF_PORT}" "${PROM_PORT}" "$(printf golden-path-db | cksum | cut -d' ' -f1)" "$(printf admin | cksum | cut -d' ' -f1)" \
+    > "${LAB}/.lab/state.env"
 }
 
 add_license() { echo "license" > "${LAB}/license/${1:-mattermost.mattermost-license}"; }
@@ -133,11 +142,63 @@ check "changed version: nothing started" test "$(count_lines "${CALLS}" ' up -d'
 
 new_lab
 add_license
+seed_pre_https_state 12.1.0
+run_lab start
+check "pre-HTTPS lab: start fails" test "${RC}" -ne 0
+check "pre-HTTPS lab: says to reset" contains "${OUT}" "./lab reset"
+check "pre-HTTPS lab: says why" contains "${OUT}" "before the lab served Mattermost over HTTPS"
+check "pre-HTTPS lab: nothing started" test "$(count_lines "${CALLS}" ' up -d')" -eq 0
+
+new_lab
+add_license
+seed_state 11.11.4
+run_lab start
+check "changed version on an HTTPS lab: names the setting, not HTTPS" \
+  test "${OUT}" != "${OUT/MATTERMOST_VERSION/}" -a "${OUT}" == "${OUT/before the lab served/}"
+
+new_lab
+add_license
+seed_state 12.1.0
+echo "MATTERMOST_HTTP_PORT=$(free_ports 1)" >> "${LAB}/lab.env"
+run_lab start
+check "changed redirect port: start fails" test "${RC}" -ne 0
+check "changed redirect port: names the setting" contains "${OUT}" "MATTERMOST_HTTP_PORT: lab has ${HTTP_PORT}"
+
+new_lab
+add_license
+echo "MATTERMOST_HTTP_PORT=abc" >> "${LAB}/lab.env"
+run_lab start
+check "invalid redirect port: start fails" test "${RC}" -ne 0
+check "invalid redirect port: names the setting" contains "${OUT}" "MATTERMOST_HTTP_PORT must be a port number"
+
+new_lab
+add_license
 run_lab start
 check "first start: succeeds" test "${RC}" -eq 0
 check "first start: no tarball settings without a build" \
   test "$(count_lines "${LAB}/.lab/answers/mm-app-1.yml" 'mattermost_tarball\|mattermost_sha256')" -eq 0
 check "first start: pins the release" grep -q '^mattermost_version: "' "${LAB}/.lab/answers/mm-app-1.yml"
+check "first start: records the redirect port" grep -qx "MATTERMOST_HTTP_PORT=${HTTP_PORT}" "${LAB}/.lab/state.env"
+check "first start: makes the certificate once" test "$(count_lines "${CALLS}" 'entrypoint openssl nginx req')" -eq 1
+check "first start: makes the certificate before starting containers" \
+  test "$(grep -n 'entrypoint openssl' "${CALLS}" | cut -d: -f1)" -lt "$(grep -n ' up -d' "${CALLS}" | head -1 | cut -d: -f1)"
+check "first start: prints the HTTPS URL" contains "${OUT}" "https://localhost:${MM_PORT}"
+check "first start: prints the redirect port" contains "${OUT}" "http://localhost:${HTTP_PORT} redirects"
+redirect="${LAB}/.lab/nginx/redirect.conf"
+check "first start: redirect listens on 80" grep -qx '    listen 80;' "${redirect}"
+check "first start: redirect points at MATTERMOST_PORT" \
+  grep -qxF "        return 301 https://localhost:${MM_PORT}\$request_uri;" "${redirect}"
+: > "${CALLS}"
+run_lab start
+check "second start: keeps the certificate" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 0
+rm "${LAB}/.lab/tls/lab.key"
+: > "${CALLS}"
+run_lab start
+check "key missing: makes the certificate again" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 1
+run_lab reset
+check "reset: succeeds" test "${RC}" -eq 0
+check "reset: deletes the certificate" test ! -e "${LAB}/.lab/tls"
+run_lab start
 check "first start: no password in the state file" test "$(count_lines "${LAB}/.lab/state.env" 'golden-path-db')" -eq 0
 echo "DB_PASSWORD=new-db-secret" >> "${LAB}/lab.env"
 run_lab start
@@ -190,6 +251,20 @@ wait "${listener}" 2>/dev/null || true
 check "port in use: start fails" test "${RC}" -ne 0
 check "port in use: names the port" contains "${OUT}" "${port}"
 check "port in use: names the setting" contains "${OUT}" "GRAFANA_PORT"
+
+new_lab
+add_license
+port="$(free_ports 1)"
+python3 -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); time.sleep(30)' "${port}" &
+listener=$!
+sleep 1
+echo "MATTERMOST_HTTP_PORT=${port}" >> "${LAB}/lab.env"
+run_lab start
+kill "${listener}" 2>/dev/null || true
+wait "${listener}" 2>/dev/null || true
+check "redirect port in use: start fails" test "${RC}" -ne 0
+check "redirect port in use: names the port" contains "${OUT}" "Port ${port} "
+check "redirect port in use: names the setting" contains "${OUT}" "MATTERMOST_HTTP_PORT"
 
 new_lab
 add_license

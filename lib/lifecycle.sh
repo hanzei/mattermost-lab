@@ -37,6 +37,7 @@ cmd_start() {
   phase_start "Preparing files and images"
   write_state
   render_files
+  make_certificate
   mkdir -p "${LAB_DIR}/data" "${LAB_DIR}/.cache/artifacts" "${LAB_DIR}/.lab/logs"
   docker build --quiet --platform linux/amd64 -t "${NODE_IMAGE}" "${LAB_DIR}/images/node" >/dev/null \
     || die "Building the app node image failed."
@@ -63,6 +64,26 @@ cmd_start() {
   print_access
 }
 
+tls_dir() { echo "${LAB_DIR}/.lab/tls"; }
+
+# nginx's self-signed certificate, made once and kept until ./lab reset. It is
+# made with nginx's own image, as the host user, so nothing but Docker is needed
+# and reset can delete it.
+make_certificate() {
+  local dir
+  dir="$(tls_dir)"
+  [[ -f "${dir}/lab.crt" && -f "${dir}/lab.key" ]] && return 0
+  mkdir -p "${dir}"
+  local log="${LAB_DIR}/.lab/logs/certificate.log"
+  mkdir -p "$(dirname "${log}")"
+  compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "${dir}:/tls" --entrypoint openssl nginx \
+    req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+    -subj /CN=localhost -addext subjectAltName=DNS:localhost,DNS:nginx -addext extendedKeyUsage=serverAuth \
+    -keyout /tls/lab.key -out /tls/lab.crt > "${log}" 2>&1 \
+    || die_with_log "${log}" "Creating nginx's certificate failed (log: .lab/logs/certificate.log)."
+  chmod 600 "${dir}/lab.key"
+}
+
 cmd_stop() {
   compose stop
 }
@@ -75,6 +96,7 @@ cmd_reset() {
       find /data -mindepth 1 -delete || die "Clearing ${LAB_DIR}/data failed."
   fi
   rm -f "$(state_file)"
+  rm -rf "$(tls_dir)"
   rm -rf "${LAB_DIR}/.lab/logs"
   say "Lab reset. Downloads in .cache/ were kept."
 }
@@ -107,7 +129,8 @@ cmd_mmctl() {
 
 print_access() {
   cat <<EOF
-Mattermost  http://localhost:${MATTERMOST_PORT}  (sysadmin / Sys@dmin-sample1)
+Mattermost  https://localhost:${MATTERMOST_PORT}  (sysadmin / Sys@dmin-sample1)
+            http://localhost:${MATTERMOST_HTTP_PORT} redirects there
 Grafana     http://localhost:${GRAFANA_PORT}  (admin / ${GRAFANA_ADMIN_PASSWORD})
 Prometheus  http://localhost:${PROMETHEUS_PORT}
 EOF

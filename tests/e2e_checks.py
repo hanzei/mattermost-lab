@@ -11,11 +11,14 @@ import base64
 import json
 import os
 import re
+import socket
+import ssl
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.client import HTTPConnection
 
 PROMETHEUS = "http://prometheus:9090"
 LOKI = "http://loki:3100"
@@ -24,9 +27,16 @@ GRAFANA_AUTH = "admin:" + os.environ.get("GRAFANA_ADMIN_PASSWORD", "admin")
 GRAFANA_HEADERS = {"Authorization": "Basic " + base64.b64encode(GRAFANA_AUTH.encode()).decode()}
 SYSADMIN = {"login_id": "sysadmin", "password": "Sys@dmin-sample1"}
 DASHBOARDS = "/repo/config/grafana/dashboards"
+NGINX = "https://nginx"
+LAB_CERT = "/repo/.lab/tls/lab.crt"
 
 
-def http(method, url, body=None, headers=None, raw=False):
+def lab_tls():
+    """An SSL context that trusts the lab's certificate and nothing else."""
+    return ssl.create_default_context(cafile=LAB_CERT)
+
+
+def http(method, url, body=None, headers=None, raw=False, context=None):
     data = body
     hdrs = dict(headers or {})
     if isinstance(body, (dict, list)):
@@ -34,7 +44,7 @@ def http(method, url, body=None, headers=None, raw=False):
         hdrs.setdefault("Content-Type", "application/json")
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30, context=context) as resp:
             payload = resp.read()
             return resp.status, dict(resp.headers), payload if raw else _json(payload)
     except urllib.error.HTTPError as err:
@@ -70,8 +80,8 @@ def loki_lines(query, minutes=15):
     return [v[1] for s in body["data"]["result"] for v in s["values"]]
 
 
-def login(base):
-    status, headers, body = http("POST", base + "/api/v4/users/login", SYSADMIN)
+def login(base, context=None):
+    status, headers, body = http("POST", base + "/api/v4/users/login", SYSADMIN, context=context)
     if status != 200:
         raise SystemExit("login through %s failed: HTTP %s %s" % (base, status, body))
     token = headers.get("Token") or headers.get("token")
@@ -185,10 +195,67 @@ def check_dashboard_variable(path, variable, *expected):
 
 
 def check_login_through_nginx():
-    """sysadmin logs in through nginx and the sample teams are there."""
-    auth = login("http://nginx")
-    _, _, teams = http("GET", "http://nginx/api/v4/teams", headers=auth)
+    """sysadmin logs in through nginx over HTTPS and the sample teams are there."""
+    tls = lab_tls()
+    auth = login(NGINX, tls)
+    _, _, teams = http("GET", NGINX + "/api/v4/teams", headers=auth, context=tls)
     return len(teams) >= 2, "teams: %s" % [t["name"] for t in teams]
+
+
+def check_nginx_untrusted():
+    """Without the lab's certificate, the connection fails verification."""
+    try:
+        http("GET", NGINX + "/api/v4/system/ping")
+    except urllib.error.URLError as err:
+        ok = isinstance(err.reason, ssl.SSLCertVerificationError)
+        return ok, "default trust store: %s" % err.reason
+    return False, "default trust store accepted nginx's certificate"
+
+
+def check_http_redirect():
+    """Plain HTTP on port 80 answers with a permanent redirect to HTTPS."""
+    want = "https://localhost:%s/login" % os.environ["MATTERMOST_PORT"]
+    conn = HTTPConnection("nginx", 80, timeout=30)
+    conn.request("GET", "/login")
+    resp = conn.getresponse()
+    location = resp.getheader("Location")
+    return resp.status == 301 and location == want, "HTTP %s, Location %s, want 301 to %s" % (
+        resp.status, location, want)
+
+
+def check_tls_versions():
+    """TLS 1.2 and TLS 1.3 handshakes both succeed against the lab's certificate."""
+    seen = {}
+    for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+        ctx = lab_tls()
+        ctx.minimum_version = ctx.maximum_version = version
+        try:
+            with socket.create_connection(("nginx", 443), timeout=10) as sock:
+                with ctx.wrap_socket(sock, server_hostname="nginx") as tls:
+                    seen[version.name] = tls.version()
+        except (OSError, ssl.SSLError) as err:
+            seen[version.name] = str(err)
+    return all(seen[v] == v.replace("_", ".") for v in seen), "handshakes: %s" % seen
+
+
+def check_http2():
+    """A client offering HTTP/2 gets it."""
+    ctx = lab_tls()
+    ctx.set_alpn_protocols(["h2", "http/1.1"])
+    with socket.create_connection(("nginx", 443), timeout=10) as sock:
+        with ctx.wrap_socket(sock, server_hostname="nginx") as tls:
+            proto = tls.selected_alpn_protocol()
+    return proto == "h2", "ALPN selected %s" % proto
+
+
+def check_no_hsts():
+    """No response through nginx carries a Strict-Transport-Security header."""
+    tls = lab_tls()
+    found = {}
+    for path in ("/", "/login", "/api/v4/system/ping"):
+        _, headers, _ = http("GET", NGINX + path, raw=True, context=tls)
+        found[path] = {k.lower(): v for k, v in headers.items()}.get("strict-transport-security")
+    return not any(found.values()), "Strict-Transport-Security by path: %s" % found
 
 
 def check_file_across_nodes(writer_ip, reader_ip):
@@ -249,6 +316,11 @@ CHECKS = {
     "grafana-dashboards": check_grafana_dashboards,
     "dashboard-variable": check_dashboard_variable,
     "login-through-nginx": check_login_through_nginx,
+    "nginx-untrusted": check_nginx_untrusted,
+    "http-redirect": check_http_redirect,
+    "tls-versions": check_tls_versions,
+    "http2": check_http2,
+    "no-hsts": check_no_hsts,
     "file-across-nodes": check_file_across_nodes,
     "config-editable": check_config_editable,
     "create-post": check_create_post,

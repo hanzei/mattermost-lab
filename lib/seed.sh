@@ -32,7 +32,7 @@ start_load() {
   local node1
   node1="$(node_name 1)"
   compose run --rm --no-deps --entrypoint sh loadtest -c \
-    "sed -e 's#http://nginx#http://${node1}:8065#' -e 's#ws://nginx#ws://${node1}:8065#' /etc/loadtest/config.json > /tmp/init.json && exec ltagent init -c /tmp/init.json" \
+    "sed -e 's#https://nginx#http://${node1}:8065#' -e 's#wss://nginx#ws://${node1}:8065#' /etc/loadtest/config.json > /tmp/init.json && exec ltagent init -c /tmp/init.json" \
     >> "${log}" 2>&1 \
     || die_with_log "${log}" "Preparing the load failed (log: .lab/logs/loadtest.log)."
   compose up -d loadtest >> "${log}" 2>&1 \

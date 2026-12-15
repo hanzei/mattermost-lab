@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 
-RESET_REQUIRED_SETTINGS="MATTERMOST_VERSION MATTERMOST_SERVICE_ENVIRONMENT LAB_SUBNET MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT DB_PASSWORD GRAFANA_ADMIN_PASSWORD"
+RESET_REQUIRED_SETTINGS="MATTERMOST_VERSION MATTERMOST_SERVICE_ENVIRONMENT LAB_SUBNET MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT DB_PASSWORD GRAFANA_ADMIN_PASSWORD"
 
 load_settings() {
   # shellcheck source=/dev/null
@@ -11,7 +11,7 @@ load_settings() {
   fi
   validate_settings
   LAB_SUBNET_PREFIX="${LAB_SUBNET%.0/24}"
-  export LAB_SUBNET_PREFIX DB_PASSWORD GRAFANA_ADMIN_PASSWORD MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT
+  export LAB_SUBNET_PREFIX DB_PASSWORD GRAFANA_ADMIN_PASSWORD MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT
 }
 
 validate_settings() {
@@ -23,7 +23,7 @@ validate_settings() {
   [[ "${MATTERMOST_SERVICE_ENVIRONMENT}" == production || "${MATTERMOST_SERVICE_ENVIRONMENT}" == test ]] \
     || die "MATTERMOST_SERVICE_ENVIRONMENT must be production or test, not '${MATTERMOST_SERVICE_ENVIRONMENT}'."
   local p
-  for p in MATTERMOST_PORT GRAFANA_PORT PROMETHEUS_PORT; do
+  for p in MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT; do
     if ! is_int "${!p}" || (( ${!p} < 1 || ${!p} > 65535 )); then
       die "${p} must be a port number, not '${!p}'."
     fi
@@ -59,6 +59,9 @@ check_state() {
   local file name recorded current changed=""
   file="$(state_file)"
   [[ -f "${file}" ]] || return 0
+  # MATTERMOST_HTTP_PORT came with HTTPS, so a lab without it predates HTTPS.
+  grep -q "^MATTERMOST_HTTP_PORT=" "${file}" \
+    || die "This lab was created before the lab served Mattermost over HTTPS and can't be moved over in place.\nRun ./lab reset first (it deletes the lab's data)."
   for name in ${RESET_REQUIRED_SETTINGS}; do
     # A lab recorded before this setting was tracked has no line for it.
     grep -q "^${name}=" "${file}" || continue

@@ -102,10 +102,6 @@ create_token() {
   echo "    token for sysadmin saved in .lab/sysadmin.token"
 }
 
-# Points every node's mail at Inbucket. Config lives in the database, so writing
-# it through node 1 reaches every node. It runs on every start, so a lab from
-# before Inbucket gets email too, and an SMTP change made in the System Console
-# is put back.
 set_email_settings() {
   local log="${LAB_DIR}/.lab/logs/email.log" setting
   : > "${log}"

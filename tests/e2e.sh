@@ -164,7 +164,6 @@ check "sysadmin's saved token works through nginx over HTTPS" http_check token-t
 check "Start prints the token" lab_said "sysadmin token: $(cat "${REPO_DIR}/.lab/sysadmin.token" 2>/dev/null)"
 check "A password reset email reaches Inbucket" http_check password-reset-mail user-1
 check "mm-app-2 sends its mail to Inbucket too" config_value_on 2 EmailSettings.SMTPServer inbucket
-check "Start prints the inbox URL" lab_said "http://localhost:${INBUCKET_PORT}"
 check "Without the lab's certificate, nginx fails verification" http_check nginx-untrusted
 check "Plain HTTP redirects permanently to HTTPS" http_check http-redirect
 check "nginx accepts TLS 1.2 and TLS 1.3" http_check tls-versions

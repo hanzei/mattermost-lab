@@ -21,7 +21,8 @@ mattermost_version: "@MATTERMOST_VERSION@"
 # No pg_dump before an upgrade: AlmaLinux 9 has no client for the lab's Postgres
 # 17, and the lab's data is throwaway. Each new build would leave a dump anyway.
 mattermost_upgrade_backup: false
-# A local build instead of the release, when MATTERMOST_TARBALL is set.
+# A local build instead of the release, when MATTERMOST_TARBALL is set; ./lab
+# drops these two lines otherwise.
 mattermost_tarball: "@MATTERMOST_TARBALL@"
 mattermost_sha256: "@MATTERMOST_SHA256@"
 mattermost_site_url: http://localhost:@MATTERMOST_PORT@

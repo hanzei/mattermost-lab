@@ -135,6 +135,9 @@ new_lab
 add_license
 run_lab start
 check "first start: succeeds" test "${RC}" -eq 0
+check "first start: no tarball settings without a build" \
+  test "$(count_lines "${LAB}/.lab/answers/mm-app-1.yml" 'mattermost_tarball\|mattermost_sha256')" -eq 0
+check "first start: pins the release" grep -q '^mattermost_version: "' "${LAB}/.lab/answers/mm-app-1.yml"
 check "first start: no password in the state file" test "$(count_lines "${LAB}/.lab/state.env" 'golden-path-db')" -eq 0
 echo "DB_PASSWORD=new-db-secret" >> "${LAB}/lab.env"
 run_lab start

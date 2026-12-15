@@ -178,16 +178,20 @@ report_failure() {
 
 render_answers() {
   local i peers="" sep="" channel=pinned version="${MATTERMOST_VERSION}" tarball=""
+  # Without a build, the tarball settings are left out: a Parthenon without
+  # mattermost_tarball refuses answers that name it, even empty.
+  local build_lines=(-e "/@MATTERMOST_TARBALL@/d" -e "/@MATTERMOST_SHA256@/d")
   # Parthenon reads the version from the build itself.
   if [[ -n "${BUILD_ID}" ]]; then
-    channel=latest-stable version="" tarball="$(node_tarball)"
+    channel=latest-stable version="" tarball="$(node_tarball)" build_lines=()
   fi
   for (( i = 1; i <= NODE_COUNT; i++ )); do
     [[ "${i}" == "$1" ]] && continue
     peers="${peers}${sep}\"$(node_ip "${i}")\""
     sep=", "
   done
-  sed -e "s|@LAB_SUBNET@|$(sed_escape "${LAB_SUBNET}")|" \
+  sed "${build_lines[@]}" \
+      -e "s|@LAB_SUBNET@|$(sed_escape "${LAB_SUBNET}")|" \
       -e "s|@MATTERMOST_CHANNEL@|${channel}|" \
       -e "s|@MATTERMOST_VERSION@|$(sed_escape "${version}")|" \
       -e "s|@MATTERMOST_TARBALL@|$(sed_escape "${tarball}")|" \

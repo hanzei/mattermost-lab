@@ -55,7 +55,7 @@ Nothing is blocked today; browsers already treat `http://localhost` as a secure 
 
 **Certificate**
 
-- R5. On the first start of a fresh lab, the lab creates a self-signed certificate valid for both `localhost` and `nginx`, and keeps it until `./lab reset`. Creating it needs nothing on the host beyond Docker.
+- R5. On the first start of a fresh lab, the lab creates a self-signed certificate valid for both `localhost` and `nginx`, and keeps it until `./lab reset`. Creating it needs nothing on the host beyond Docker. *(Changed after implementation; see Changes after implementation.)*
 - R6. The steady load and every e2e check that goes through nginx use HTTPS and `wss://`, and verify nginx's certificate against the lab's certificate.
 
 **Lifecycle and settings**
@@ -74,7 +74,7 @@ Key Flows are omitted: the start flow is the foundation's F1 unchanged, apart fr
 
 - AE1. **Covers R1, R4.** Given a freshly started lab, when the engineer opens `https://localhost:18065` and accepts the certificate warning, then the web app loads, the browser shows an `https://` origin, and new posts appear live over a `wss://` websocket.
 - AE2. **Covers R3.** Given a running lab, when someone requests `http://localhost:<redirect port>/login`, then the response is a permanent redirect to `https://localhost:18065/login`.
-- AE3. **Covers R5.** Given a running lab, when the engineer runs `./lab stop` and `./lab start`, then nginx serves the same certificate; after `./lab reset` and `./lab start`, it serves a new one.
+- AE3. **Covers R5.** Given a running lab, when the engineer runs `./lab stop` and `./lab start`, then nginx serves the same certificate; after `./lab reset` and `./lab start`, it serves a new one. *(Changed after implementation; see Changes after implementation.)*
 - AE4. **Covers R6.** Given a freshly started lab, when the steady load runs, then nginx's request logs show its requests with scheme `https`, and the load runs with certificate verification on.
 - AE5. **Covers R8.** Given a lab created before this change, when the engineer runs `./lab start`, then no container starts and the message says to run `./lab reset`.
 - AE6. **Covers R2.** Given a running lab, when a client connects with TLS 1.2, with TLS 1.3, and with HTTP/2, then each succeeds, and no response carries a `Strict-Transport-Security` header.
@@ -83,7 +83,7 @@ Key Flows are omitted: the start flow is the foundation's F1 unchanged, apart fr
 
 - TLS from nginx to the app nodes, and from Mattermost to Postgres.
 - HTTPS for the Grafana and Prometheus pages.
-- A lab-made CA, a bring-your-own-certificate setting, or anything that trusts the certificate on the host.
+- A lab-made CA, a bring-your-own-certificate setting, or anything that trusts the certificate on the host. *(Changed after implementation; see Changes after implementation.)*
 - Running nginx as a Parthenon-installed node to exercise Parthenon's `tls_mode: provided` path.
 - Reaching the lab from other devices or under a real host name.
 - Migrating an existing lab to HTTPS in place; R8 asks for a reset instead.
@@ -113,7 +113,7 @@ Considered and not built:
 
 - KTD1. **nginx listens for TLS on container port 443, and the redirect server takes container port 80.** Inside the lab network `https://nginx` and `wss://nginx` then need no port, so `config/loadtest/config.json` and the e2e checks change only their scheme. `compose.yaml` maps `127.0.0.1:${MATTERMOST_PORT}:443` and `127.0.0.1:${MATTERMOST_HTTP_PORT}:80`. `reuseport` moves to the 443 listener. Governs R1, R3.
 - KTD2. **The redirect server block is rendered, not committed.** Its target needs `MATTERMOST_PORT`, which nginx cannot learn from a request on the redirect port. `render_files` writes `.lab/nginx/redirect.conf` with `write_file`, and `config/nginx/nginx.conf` includes it the way it includes `upstreams.conf`. The target is `https://localhost:${MATTERMOST_PORT}$request_uri`, not the docs' `https://$host$request_uri`, which would point at port 443. Governs R3.
-- KTD3. **The certificate is a P-256 key and a self-signed certificate, valid 825 days, for `localhost` and `nginx`, stored as `.lab/tls/lab.crt` and `.lab/tls/lab.key`.** It is created with the `nginx` service's own image through `compose run --rm --no-deps --entrypoint openssl`, so the image pin stays in one place. It runs as the host user, so reset can delete the files without a helper container. It is created only when the files are missing, before `compose up`, because nginx restart-loops without its certificate. `cmd_reset` deletes `.lab/tls`. 825 days is the longest validity macOS accepts for a TLS server certificate. P-256 keeps handshakes cheap under the load generator's 1-second handshake timeout. Governs R5. (session-settled: user-approved — chosen over a lab-made CA plus certificate and over a bring-your-own-certificate setting: simplest option that keeps verification on inside the lab.)
+- KTD3. **The certificate is a P-256 key and a self-signed certificate, valid 825 days, for `localhost` and `nginx`, stored as `.lab/tls/lab.crt` and `.lab/tls/lab.key`.** It is created with the `nginx` service's own image through `compose run --rm --no-deps --entrypoint openssl`, so the image pin stays in one place. It runs as the host user, so reset can delete the files without a helper container. It is created only when the files are missing, before `compose up`, because nginx restart-loops without its certificate. `cmd_reset` deletes `.lab/tls`. 825 days is the longest validity macOS accepts for a TLS server certificate. P-256 keeps handshakes cheap under the load generator's 1-second handshake timeout. Governs R5. (session-settled: user-approved — chosen over a lab-made CA plus certificate and over a bring-your-own-certificate setting: simplest option that keeps verification on inside the lab.) *(Changed after implementation; see Changes after implementation.)*
 - KTD4. **Clients trust the certificate by file, with verification on.** The `loadtest` service mounts `.lab/tls` read-only and sets `SSL_CERT_FILE` to the certificate. The e2e container already sees the repo at `/repo`, so the checks that go through nginx build an SSL context from `/repo/.lab/tls/lab.crt` inside each check, not at module load, so one missing file can't break unrelated checks. Governs R6.
 - KTD5. **A lab is pre-HTTPS when `.lab/state.env` exists but has no `MATTERMOST_HTTP_PORT` line.** `check_state` already runs in preflight before anything starts, and it deliberately skips settings an older lab never recorded (`lib/settings.sh:58-59`). So this needs its own check there, placed before the generic comparison. The new setting doubles as the marker, so no separate marker line is added. Governs R8.
 - KTD6. **The TLS directives are copied from Parthenon's `compatible` profile, with a comment naming the source file and pinned ref.** That means TLS 1.2 and 1.3, the cipher list, session timeout, session cache and tickets off, and `http2 on;`, which the pinned `nginx:1.30.8` supports. The HSTS line is left out, with a comment saying why. Governs R2.
@@ -315,3 +315,15 @@ flowchart TB
 - `lab.env.example`, the README settings table and `RESET_REQUIRED_SETTINGS` agree on the new setting.
 - No HSTS header anywhere in `config/nginx/nginx.conf`, and the comment saying why is present.
 - No leftover experimental code, unused helpers or commented-out blocks from abandoned approaches remain in the diff.
+
+---
+
+## Changes after implementation
+
+On 2026-12-15, after the plan was implemented (5576652) and the browser warning showed up in use, the repo owner asked for a way to trust the certificate on the host so that nobody has to accept the warning. Implemented in 1f0adaf. It changes R5, AE3, KTD3 and one scope boundary:
+
+- **The certificate is an end certificate.** It carries `basicConstraints=critical,CA:FALSE` and `keyUsage=critical,digitalSignature`. `openssl req -x509` makes a CA by default, and trusting a CA would let anyone holding `lab.key` issue certificates the browser accepts for any site. An end certificate vouches for `localhost` and `nginx` and nothing else. Python's strict verification and Go both accept it as its own trust anchor. The e2e check "The certificate is not a CA" covers it.
+- **The certificate survives `./lab reset`** (replaces R5's "keeps it until `./lab reset`" and AE3's "it serves a new one"). It lives in `.cache/tls/`, which reset keeps like the downloads, instead of `.lab/tls/`, so a browser that trusts it once keeps trusting it. To get a new one, delete `.cache/tls/` and start the lab. The e2e check "Reset brings a new certificate" became "The certificate survives a reset".
+- **`./lab trust` trusts it on the host, opt-in** (reverses the scope boundary). On macOS it adds the certificate to the login keychain, trusted for TLS only, and macOS asks for the user's password. Elsewhere it prints the steps; the README covers Firefox and Linux browsers. `./lab start` never touches the trust store, so Docker stays the only host prerequisite.
+
+HSTS stays off: trusting the certificate doesn't change the reason in R2.

@@ -123,6 +123,7 @@ set_email_settings() {
 }
 
 sso_marker() { echo "${LAB_DIR}/.lab/sso.done"; }
+SSO_LOG=.lab/logs/sso.log
 
 # LDAP login and group sync, and SAML login through Keycloak. Runs to the end
 # once per lab, then leaves the settings to the System Console: re-applying
@@ -130,12 +131,12 @@ sso_marker() { echo "${LAB_DIR}/.lab/sso.done"; }
 # exists, so a start after a failure finishes the setup. ./lab reset deletes
 # the marker along with the database.
 setup_sso() {
-  local log="${LAB_DIR}/.lab/logs/sso.log" setting
+  local setting
   if [[ -f "$(sso_marker)" ]]; then
     echo "    SSO already set up"
     return 0
   fi
-  : > "${log}"
+  : > "${LAB_DIR}/${SSO_LOG}"
   sso_step keycloak
   # Mattermost checks the whole config on every set, so each Enable comes last.
   for setting in \
@@ -182,15 +183,15 @@ setup_sso() {
 }
 
 sso_config_set() {
-  in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local config set "$1" "$2" >> "${LAB_DIR}/.lab/logs/sso.log" 2>&1 \
-    || die_with_log "${LAB_DIR}/.lab/logs/sso.log" "Setting $1 failed (log: .lab/logs/sso.log)."
+  in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local config set "$1" "$2" >> "${LAB_DIR}/${SSO_LOG}" 2>&1 \
+    || die_with_log "${LAB_DIR}/${SSO_LOG}" "Setting $1 failed (log: ${SSO_LOG})."
 }
 
 sso_step() {
-  local log="${LAB_DIR}/.lab/logs/sso.log" out
+  local log="${LAB_DIR}/${SSO_LOG}" out
   out="$(in_first env KEYCLOAK_ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD}" MM_TOKEN="$(cat "$(token_file)")" \
     python3 - "$1" < "${LAB_DIR}/lib/sso_setup.py" 2>> "${log}")" \
-    || die_with_log "${log}" "Setting up SSO failed at step '$1' (log: .lab/logs/sso.log)."
+    || die_with_log "${log}" "Setting up SSO failed at step '$1' (log: ${SSO_LOG})."
   echo "${out}" >> "${log}"
   [[ -z "${out}" ]] || echo "    ${out}"
 }

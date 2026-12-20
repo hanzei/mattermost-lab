@@ -74,9 +74,9 @@ def keycloak():
     token = call("POST", f"{KEYCLOAK}/realms/master/protocol/openid-connect/token", form,
                  content_type="application/x-www-form-urlencoded")["access_token"]
     base = f"{KEYCLOAK}/admin/realms/lab/user-storage/{LDAP_PROVIDER}"
-    users = call("POST", f"{base}/sync?action=triggerFullSync", token=token)
-    groups = call("POST", f"{base}/mappers/{GROUP_MAPPER}/sync?direction=fedToKeycloak", token=token)
-    print(f"Keycloak: {users['status']}; {groups['status']}")
+    user_sync = call("POST", f"{base}/sync?action=triggerFullSync", token=token)
+    group_sync = call("POST", f"{base}/mappers/{GROUP_MAPPER}/sync?direction=fedToKeycloak", token=token)
+    print(f"Keycloak: {user_sync['status']}; {group_sync['status']}")
 
 
 def idp_certificate():

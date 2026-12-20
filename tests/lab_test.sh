@@ -35,6 +35,7 @@ case "\$*" in
   *"config set EmailSettings.SMTPServer"*) [[ -z "\${FAKE_EMAIL_FAIL:-}" ]] || { echo "email settings refused" >&2; exit 1; } ;;
   *"config set LdapSettings.LdapServer"*) [[ -z "\${FAKE_LDAP_FAIL:-}" ]] || { echo "ldap settings refused" >&2; exit 1; } ;;
   *"python3 - groups") [[ -z "\${FAKE_GROUPS_FAIL:-}" ]] || { echo "group link refused" >&2; exit 1; } ;;
+  *"python3 - idp-certificate") [[ -z "\${FAKE_CERT_FAIL:-}" ]] || { echo "certificate refused" >&2; exit 1; } ;;
   *"token generate sysadmin lab") echo 'WARN[0000] a compose warning: on stderr' >&2; echo "\${FAKE_TOKEN_OUT:-a1b2c3d4e5f6g7h8i9j0k1l2m3: lab}" ;;
   *"--entrypoint openssl"*) for a in "\$@"; do case "\${a}" in *:/tls) touch "\${a%:/tls}/lab.crt" "\${a%:/tls}/lab.key" ;; esac; done ;;
   *"for f; do"*) for a in "\$@"; do case "\${a}" in *.lab-probe-*) echo "\${a##*.lab-probe-}" ;; esac; done ;;
@@ -303,6 +304,14 @@ check "LDAP settings refused: start fails" test "${RC}" -ne 0
 check "LDAP settings refused: points at the log" contains "${OUT}" ".lab/logs/sso.log"
 check "LDAP settings refused: shows the log" contains "${OUT}" "ldap settings refused"
 check "LDAP settings refused: SSO not marked as set up" test ! -e "${LAB}/.lab/sso.done"
+
+new_lab
+add_license
+FAKE_CERT_FAIL=1 run_lab start
+check "certificate refused: start fails" test "${RC}" -ne 0
+check "certificate refused: names the step" contains "${OUT}" "step 'idp-certificate'"
+check "certificate refused: SAML stays off" test "$(count_lines "${CALLS}" 'config set SamlSettings.Enable true')" -eq 0
+check "certificate refused: SSO not marked as set up" test ! -e "${LAB}/.lab/sso.done"
 
 new_lab
 add_license

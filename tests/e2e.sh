@@ -64,13 +64,22 @@ lab_didnt_say() { [[ "${LAB_OUT}" != *"$1"* ]] || { echo "output has: $1"; retur
 in_node() { local n="$1"; shift; docker exec -i "${COMPOSE_PROJECT_NAME}-$(node_name "${n}")-1" "$@"; }
 http_check() {
   docker run --rm -i --network "${COMPOSE_PROJECT_NAME}_lab" -e "GRAFANA_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}" \
-    -e "MATTERMOST_PORT=${MATTERMOST_PORT}" \
+    -e "MATTERMOST_PORT=${MATTERMOST_PORT}" -e "KEYCLOAK_PORT=${KEYCLOAK_PORT}" -e "KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD}" \
     -v "${REPO_DIR}:/repo:ro" "${PYTHON_IMAGE}" python3 /repo/tests/e2e_checks.py "$@"
 }
 cert_sum() { cksum < "${REPO_DIR}/.cache/tls/lab.crt"; }
 token_sum() { cksum < "${REPO_DIR}/.lab/sysadmin.token"; }
 # Trusting it in a browser must vouch for nothing but the lab.
 cert_not_ca() { docker exec "${COMPOSE_PROJECT_NAME}-nginx-1" openssl x509 -in /etc/nginx/tls/lab.crt -noout -text | grep -q 'CA:FALSE'; }
+# Prints one LDAP attribute of the entries the filter matches, one value a line.
+ldap_values() {
+  docker exec "${COMPOSE_PROJECT_NAME}-openldap-1" ldapsearch -x -LLL -o ldif-wrap=no -H ldap://localhost \
+    -D "uid=admin,${LDAP_BASE_DN}" -w "${LDAP_ADMIN_PASSWORD}" -b "${LDAP_BASE_DN}" "$1" "$2" | sed -n "s/^$2: //p"
+}
+ldap_has() { ldap_values "$1" "$2" | grep -qx -- "$3" || { echo "$2 of $1: $(ldap_values "$1" "$2" | tr '\n' ' ')"; return 1; }; }
+ldap_lacks() { ! ldap_has "$@" >/dev/null; }
+ten_ldap_users() { [[ "$(ldap_values '(objectClass=inetOrgPerson)' uid | wc -l | tr -d ' ')" == 10 ]]; }
+keycloak_console() { curl -fsS -o /dev/null "http://localhost:${KEYCLOAK_PORT}/admin/master/console/"; }
 psql_lab() { docker exec -i "${COMPOSE_PROJECT_NAME}-postgres-1" psql -U mmuser -d mattermost -tAc "$1"; }
 
 systemd_ok() {
@@ -179,6 +188,20 @@ check "Postgres errors appear in Loki" http_check loki '{service_name="postgresq
 check "nginx access lines in Loki name the app node" http_check loki '{service_name="nginx", upstream_node=~"mm-app-.+"}' '"upstream_node":"mm-app-'
 observability_checks
 check "Websocket traffic on at least one node" http_check websocket-traffic
+
+echo "== SSO"
+check "The directory holds the ten seed users" ten_ldap_users
+check "crew is nested in staff" ldap_has '(cn=staff)' member "cn=crew,ou=Groups,${LDAP_BASE_DN}"
+check "Keycloak's console answers on the host port" keycloak_console
+check "Keycloak's SAML descriptor names the host port" http_check saml-descriptor
+check "mm-app-2 has LDAP on" config_value_on 2 LdapSettings.Enable true
+check "mm-app-2 has SAML on" config_value_on 2 SamlSettings.Enable true
+check "leela logs in with LDAP" http_check ldap-login leela
+check "The crew is in the linked channel" http_check channel-members planet-express delivery fry leela bender
+check "Keycloak takes fry out of crew" http_check keycloak-leave-group fry crew
+check "LDAP no longer lists fry in crew" ldap_lacks '(cn=crew)' member "uid=fry,ou=Users,${LDAP_BASE_DN}"
+check "Mattermost's LDAP sync finishes" http_check ldap-sync
+check "fry left the linked channel; leela and bender stayed" http_check channel-members planet-express delivery -fry leela bender
 check "The load runs without auth or rate-limit errors" load_quiet
 
 echo "== Shared files and editable config"
@@ -200,6 +223,7 @@ POST_ID="$(http_check create-post "$(node_ip 1)" 2>/dev/null | sed -n 's/^POST_I
 CUTOFF_MS="$(psql_lab 'SELECT ((extract(epoch FROM now()) - 5) * 1000)::bigint')"
 CERT_BEFORE_STOP="$(cert_sum)"
 TOKEN_BEFORE_STOP="$(token_sum)"
+check "Keycloak changes professor's email" http_check keycloak-set-email professor farnsworth@planetexpress.test
 POSTS_BEFORE="$(post_count "${CUTOFF_MS}")"
 STOP_T0=$(date +%s)
 run_lab stop
@@ -213,6 +237,9 @@ check "The post made before the stop is still there" http_check post "$(node_ip 
 check "Post count unchanged by the restart" test "$(post_count "${CUTOFF_MS}")" == "${POSTS_BEFORE}"
 check "The certificate survives stop and start" test "$(cert_sum)" == "${CERT_BEFORE_STOP}"
 check "The token survives stop and start" test "$(token_sum)" == "${TOKEN_BEFORE_STOP}"
+check "The email change survives stop and start" ldap_has '(uid=professor)' mail farnsworth@planetexpress.test
+check "Keycloak's SAML descriptor answers after the restart" http_check saml-descriptor
+check "Start after stop leaves SSO alone" lab_said "SSO already set up"
 
 echo "== An interrupted install is retried on the next start"
 in_node 2 rm -f "${INSTALLED_MARKER}"
@@ -278,6 +305,9 @@ check "Reset gives sysadmin a new token" test "$(token_sum)" != "${TOKEN_BEFORE_
 check "The new token works through nginx" http_check token-through-nginx
 check "The post from before the reset is gone" http_check post "$(node_ip 1)" "${POST_ID}" absent
 check "The uploaded file from before the reset is gone" file_was_removed "${FILE_ID}" "${DATA_FILE}"
+check "Reset restores professor's email" ldap_has '(uid=professor)' mail professor@planetexpress.test
+check "Reset puts fry back in crew" ldap_has '(cn=crew)' member "uid=fry,ou=Users,${LDAP_BASE_DN}"
+check "Reset sets up SSO again" lab_said "staff linked to team planet-express"
 observability_checks
 
 echo

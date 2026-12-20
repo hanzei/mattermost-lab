@@ -14,6 +14,10 @@ finish_start() {
   set_email_settings
   phase_end
 
+  phase_start "Setting up SSO"
+  setup_sso
+  phase_end
+
   phase_start "Checking the cluster"
   check_cluster
   phase_end
@@ -116,6 +120,79 @@ set_email_settings() {
       || die_with_log "${log}" "Pointing Mattermost's email at Inbucket failed (log: .lab/logs/email.log)."
   done
   echo "    email goes to Inbucket"
+}
+
+sso_marker() { echo "${LAB_DIR}/.lab/sso.done"; }
+
+# LDAP login and group sync, and SAML login through Keycloak. Runs to the end
+# once per lab, then leaves the settings to the System Console: re-applying
+# them would undo changes made for a repro. Each part skips what already
+# exists, so a start after a failure finishes the setup. ./lab reset deletes
+# the marker along with the database.
+setup_sso() {
+  local log="${LAB_DIR}/.lab/logs/sso.log" setting
+  if [[ -f "$(sso_marker)" ]]; then
+    echo "    SSO already set up"
+    return 0
+  fi
+  : > "${log}"
+  sso_step keycloak
+  # Mattermost checks the whole config on every set, so each Enable comes last.
+  for setting in \
+    "LdapSettings.LdapServer openldap" \
+    "LdapSettings.LdapPort 389" \
+    "LdapSettings.ConnectionSecurity " \
+    "LdapSettings.BaseDN ${LDAP_BASE_DN}" \
+    "LdapSettings.BindUsername uid=admin,${LDAP_BASE_DN}" \
+    "LdapSettings.BindPassword ${LDAP_ADMIN_PASSWORD}" \
+    "LdapSettings.UserFilter (objectClass=inetOrgPerson)" \
+    "LdapSettings.GroupFilter (objectClass=groupOfNames)" \
+    "LdapSettings.GroupDisplayNameAttribute cn" \
+    "LdapSettings.GroupIdAttribute entryUUID" \
+    "LdapSettings.IdAttribute entryUUID" \
+    "LdapSettings.LoginIdAttribute uid" \
+    "LdapSettings.UsernameAttribute uid" \
+    "LdapSettings.EmailAttribute mail" \
+    "LdapSettings.FirstNameAttribute givenName" \
+    "LdapSettings.LastNameAttribute sn" \
+    "LdapSettings.LoginFieldName Username" \
+    "LdapSettings.Enable true" \
+    "LdapSettings.EnableSync true" \
+    "SamlSettings.IdpURL http://localhost:${KEYCLOAK_PORT}/realms/lab/protocol/saml" \
+    "SamlSettings.IdpDescriptorURL http://localhost:${KEYCLOAK_PORT}/realms/lab" \
+    "SamlSettings.ServiceProviderIdentifier mattermost" \
+    "SamlSettings.AssertionConsumerServiceURL https://localhost:${MATTERMOST_PORT}/login/sso/saml" \
+    "SamlSettings.Verify true" \
+    "SamlSettings.Encrypt false" \
+    "SamlSettings.SignRequest false" \
+    "SamlSettings.IdAttribute id" \
+    "SamlSettings.EmailAttribute email" \
+    "SamlSettings.UsernameAttribute username" \
+    "SamlSettings.FirstNameAttribute firstName" \
+    "SamlSettings.LastNameAttribute lastName" \
+    "SamlSettings.LoginButtonText Keycloak" \
+    "SamlSettings.EnableSyncWithLdap true"; do
+    sso_config_set "${setting%% *}" "${setting#* }"
+  done
+  # SAML is never on without the certificate that verifies Keycloak's assertions.
+  sso_step idp-certificate
+  sso_config_set SamlSettings.Enable true
+  sso_step groups
+  touch "$(sso_marker)"
+}
+
+sso_config_set() {
+  in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local config set "$1" "$2" >> "${LAB_DIR}/.lab/logs/sso.log" 2>&1 \
+    || die_with_log "${LAB_DIR}/.lab/logs/sso.log" "Setting $1 failed (log: .lab/logs/sso.log)."
+}
+
+sso_step() {
+  local log="${LAB_DIR}/.lab/logs/sso.log" out
+  out="$(in_first env KEYCLOAK_ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD}" MM_TOKEN="$(cat "$(token_file)")" \
+    python3 - "$1" < "${LAB_DIR}/lib/sso_setup.py" 2>> "${log}")" \
+    || die_with_log "${log}" "Setting up SSO failed at step '$1' (log: .lab/logs/sso.log)."
+  echo "${out}" >> "${log}"
+  [[ -z "${out}" ]] || echo "    ${out}"
 }
 
 check_cluster() {

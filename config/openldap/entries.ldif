@@ -1,0 +1,151 @@
+version: 1
+
+# Seeded on the first start of an empty directory volume only. Every
+# password equals the username.
+
+dn: uid=professor,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: professor
+cn: Hubert Farnsworth
+givenName: Hubert
+sn: Farnsworth
+mail: professor@planetexpress.test
+userPassword: professor
+
+dn: uid=fry,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: fry
+cn: Philip Fry
+givenName: Philip
+sn: Fry
+mail: fry@planetexpress.test
+userPassword: fry
+
+dn: uid=leela,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: leela
+cn: Turanga Leela
+givenName: Turanga
+sn: Leela
+mail: leela@planetexpress.test
+userPassword: leela
+
+dn: uid=bender,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: bender
+cn: Bender Rodriguez
+givenName: Bender
+sn: Rodriguez
+mail: bender@planetexpress.test
+userPassword: bender
+
+dn: uid=amy,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: amy
+cn: Amy Wong
+givenName: Amy
+sn: Wong
+mail: amy@planetexpress.test
+userPassword: amy
+
+dn: uid=hermes,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: hermes
+cn: Hermes Conrad
+givenName: Hermes
+sn: Conrad
+mail: hermes@planetexpress.test
+userPassword: hermes
+
+dn: uid=zoidberg,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: zoidberg
+cn: John Zoidberg
+givenName: John
+sn: Zoidberg
+mail: zoidberg@planetexpress.test
+userPassword: zoidberg
+
+dn: uid=scruffy,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: scruffy
+cn: Scruffy Scruffington
+givenName: Scruffy
+sn: Scruffington
+mail: scruffy@planetexpress.test
+userPassword: scruffy
+
+dn: uid=kif,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: kif
+cn: Kif Kroker
+givenName: Kif
+sn: Kroker
+mail: kif@planetexpress.test
+userPassword: kif
+
+dn: uid=nibbler,ou=Users,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: nibbler
+cn: Lord Nibbler
+givenName: Lord
+sn: Nibbler
+mail: nibbler@planetexpress.test
+userPassword: nibbler
+
+dn: cn=crew,ou=Groups,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: groupOfNames
+cn: crew
+description: Delivery crew
+member: uid=fry,ou=Users,${LDAP_INIT_ORG_DN}
+member: uid=leela,ou=Users,${LDAP_INIT_ORG_DN}
+member: uid=bender,ou=Users,${LDAP_INIT_ORG_DN}
+
+dn: cn=management,ou=Groups,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: groupOfNames
+cn: management
+description: Management
+member: uid=professor,ou=Users,${LDAP_INIT_ORG_DN}
+member: uid=hermes,ou=Users,${LDAP_INIT_ORG_DN}
+
+dn: cn=staff,ou=Groups,${LDAP_INIT_ORG_DN}
+objectClass: top
+objectClass: groupOfNames
+cn: staff
+description: Everyone on staff; crew is nested in it
+member: cn=crew,ou=Groups,${LDAP_INIT_ORG_DN}
+member: uid=amy,ou=Users,${LDAP_INIT_ORG_DN}
+member: uid=zoidberg,ou=Users,${LDAP_INIT_ORG_DN}
+member: uid=scruffy,ou=Users,${LDAP_INIT_ORG_DN}

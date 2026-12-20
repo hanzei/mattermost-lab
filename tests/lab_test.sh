@@ -33,6 +33,8 @@ case "\$*" in
   *"systemctl is-system-running") echo running ;;
   *"/api/v4/users/username/sysadmin") echo '{"username":"sysadmin"}' ;;
   *"config set EmailSettings.SMTPServer"*) [[ -z "\${FAKE_EMAIL_FAIL:-}" ]] || { echo "email settings refused" >&2; exit 1; } ;;
+  *"config set LdapSettings.LdapServer"*) [[ -z "\${FAKE_LDAP_FAIL:-}" ]] || { echo "ldap settings refused" >&2; exit 1; } ;;
+  *"python3 - groups") [[ -z "\${FAKE_GROUPS_FAIL:-}" ]] || { echo "group link refused" >&2; exit 1; } ;;
   *"token generate sysadmin lab") echo 'WARN[0000] a compose warning: on stderr' >&2; echo "\${FAKE_TOKEN_OUT:-a1b2c3d4e5f6g7h8i9j0k1l2m3: lab}" ;;
   *"--entrypoint openssl"*) for a in "\$@"; do case "\${a}" in *:/tls) touch "\${a%:/tls}/lab.crt" "\${a%:/tls}/lab.key" ;; esac; done ;;
   *"for f; do"*) for a in "\$@"; do case "\${a}" in *.lab-probe-*) echo "\${a##*.lab-probe-}" ;; esac; done ;;
@@ -46,9 +48,9 @@ EOF
   # shellcheck disable=SC2016  # expanded by the fake uname, not here
   printf '#!/bin/sh\necho "${FAKE_UNAME:-Darwin}"\n' > "${LAB}/bin/uname"
   chmod +x "${LAB}/bin/security" "${LAB}/bin/uname"
-  read -r MM_PORT HTTP_PORT GF_PORT PROM_PORT INBOX_PORT < <(free_ports 5)
-  printf 'PARTHENON_DIR=%s\nMATTERMOST_PORT=%s\nMATTERMOST_HTTP_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\nINBUCKET_PORT=%s\n' \
-    "${LAB}/parthenon" "${MM_PORT}" "${HTTP_PORT}" "${GF_PORT}" "${PROM_PORT}" "${INBOX_PORT}" > "${LAB}/lab.env"
+  read -r MM_PORT HTTP_PORT GF_PORT PROM_PORT INBOX_PORT KC_PORT < <(free_ports 6)
+  printf 'PARTHENON_DIR=%s\nMATTERMOST_PORT=%s\nMATTERMOST_HTTP_PORT=%s\nGRAFANA_PORT=%s\nPROMETHEUS_PORT=%s\nINBUCKET_PORT=%s\nKEYCLOAK_PORT=%s\n' \
+    "${LAB}/parthenon" "${MM_PORT}" "${HTTP_PORT}" "${GF_PORT}" "${PROM_PORT}" "${INBOX_PORT}" "${KC_PORT}" > "${LAB}/lab.env"
 }
 
 # A state file as an existing lab wrote it.
@@ -85,6 +87,8 @@ check() {
 
 contains() { [[ "$1" == *"$2"* ]]; }
 count_lines() { grep -c -- "$2" "$1" || true; }
+# Line number of the first call that matches.
+line_of() { grep -n -- "$1" "${CALLS}" | head -1 | cut -d: -f1; }
 valid_json() { python3 -m json.tool "$1" >/dev/null; }
 
 new_lab
@@ -208,6 +212,25 @@ check "first start: saves only the token" test "$(cat "${token}" 2>/dev/null)" =
 check "first start: the token file is private" test -n "$(find "${token}" -perm 600 2>/dev/null)"
 check "first start: prints the token" contains "${OUT}" "a1b2c3d4e5f6g7h8i9j0k1l2m3"
 check "first start: starts the inbox" grep -q "up -d --remove-orphans .*inbucket" "${CALLS}"
+check "first start: starts the directory and Keycloak" grep -q "up -d --remove-orphans .*openldap keycloak" "${CALLS}"
+check "first start: sets up SSO after the token and before the cluster check" \
+  test "$(line_of 'token generate sysadmin lab')" -lt "$(line_of 'python3 - keycloak')" \
+    -a "$(line_of 'python3 - groups')" -lt "$(line_of 'python3 - mm-app-1')"
+check "first start: syncs Keycloak before setting LDAP" test "$(line_of 'python3 - keycloak')" -lt "$(line_of 'config set LdapSettings.LdapServer')"
+check "first start: turns LDAP on after its fields" \
+  test "$(line_of 'config set LdapSettings.LastNameAttribute')" -lt "$(line_of 'config set LdapSettings.Enable true')"
+check "first start: turns SAML on after uploading the certificate" \
+  test "$(line_of 'python3 - idp-certificate')" -lt "$(line_of 'config set SamlSettings.Enable true')"
+check "first start: links the group after SAML is on" \
+  test "$(line_of 'config set SamlSettings.Enable true')" -lt "$(line_of 'python3 - groups')"
+check "first start: SAML names Keycloak's host port" \
+  grep -q "config set SamlSettings.IdpURL http://localhost:${KC_PORT}/realms/lab/protocol/saml$" "${CALLS}"
+check "first start: SAML comes back to Mattermost's host port" \
+  grep -q "config set SamlSettings.AssertionConsumerServiceURL https://localhost:${MM_PORT}/login/sso/saml$" "${CALLS}"
+check "first start: the SSO steps get sysadmin's token" grep -q "MM_TOKEN=a1b2c3d4e5f6g7h8i9j0k1l2m3 python3 - groups" "${CALLS}"
+check "first start: marks SSO as set up" test -f "${LAB}/.lab/sso.done"
+check "first start: records the Keycloak port" grep -qx "KEYCLOAK_PORT=${KC_PORT}" "${LAB}/.lab/state.env"
+check "first start: prints the Keycloak URL" contains "${OUT}" "http://localhost:${KC_PORT}/admin/master/console/#/lab"
 check "first start: records the redirect port" grep -qx "MATTERMOST_HTTP_PORT=${HTTP_PORT}" "${LAB}/.lab/state.env"
 check "first start: makes the certificate once" test "$(count_lines "${CALLS}" 'entrypoint openssl nginx req')" -eq 1
 check "first start: the certificate is not a CA" grep -q 'entrypoint openssl.*basicConstraints=critical,CA:FALSE' "${CALLS}"
@@ -226,16 +249,20 @@ run_lab start
 check "second start: keeps the certificate" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 0
 check "second start: keeps the token" test "$(count_lines "${CALLS}" 'token generate')" -eq 0
 check "second start: sets the email settings again" test "$(count_lines "${CALLS}" 'config set EmailSettings\.\|config set ServiceSettings.EnableEmailInvitations')" -eq 6
+check "second start: leaves the SSO settings alone" test "$(count_lines "${CALLS}" 'config set LdapSettings\|config set SamlSettings\|python3 - keycloak\|python3 - groups')" -eq 0
+check "second start: says SSO is set up" contains "${OUT}" "SSO already set up"
 rm "${LAB}/.cache/tls/lab.key"
 : > "${CALLS}"
 run_lab start
 check "key missing: makes the certificate again" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 1
 run_lab status
 check "status: prints the inbox URL" contains "${OUT}" "http://localhost:${INBOX_PORT}"
+check "status: prints the Keycloak URL" contains "${OUT}" "http://localhost:${KC_PORT}/admin/master/console/#/lab"
 run_lab reset
 check "reset: succeeds" test "${RC}" -eq 0
 check "reset: keeps the certificate" test -f "${LAB}/.cache/tls/lab.crt" -a -f "${LAB}/.cache/tls/lab.key"
 check "reset: deletes the token" test ! -e "${token}"
+check "reset: forgets that SSO was set up" test ! -e "${LAB}/.lab/sso.done"
 : > "${CALLS}"
 run_lab start
 check "start after reset: reuses the certificate" test "$(count_lines "${CALLS}" 'entrypoint openssl')" -eq 0
@@ -271,6 +298,26 @@ check "email settings refused: shows the log" contains "${OUT}" "email settings 
 
 new_lab
 add_license
+FAKE_LDAP_FAIL=1 run_lab start
+check "LDAP settings refused: start fails" test "${RC}" -ne 0
+check "LDAP settings refused: points at the log" contains "${OUT}" ".lab/logs/sso.log"
+check "LDAP settings refused: shows the log" contains "${OUT}" "ldap settings refused"
+check "LDAP settings refused: SSO not marked as set up" test ! -e "${LAB}/.lab/sso.done"
+
+new_lab
+add_license
+FAKE_GROUPS_FAIL=1 run_lab start
+check "group link refused: start fails" test "${RC}" -ne 0
+check "group link refused: names the step" contains "${OUT}" "step 'groups'"
+check "group link refused: SSO not marked as set up" test ! -e "${LAB}/.lab/sso.done"
+: > "${CALLS}"
+run_lab start
+check "start after a failed SSO setup: succeeds" test "${RC}" -eq 0
+check "start after a failed SSO setup: runs the setup again" grep -q "python3 - groups" "${CALLS}"
+check "start after a failed SSO setup: marks SSO as set up" test -f "${LAB}/.lab/sso.done"
+
+new_lab
+add_license
 seed_state 12.1.0
 printf 'NODE_COUNT=4\nMATTERMOST_VERSION=12.1.0\n' >> "${LAB}/lab.env"
 run_lab start
@@ -278,6 +325,17 @@ check "changed node count: start succeeds" test "${RC}" -eq 0
 check "changed node count: four node services" test "$(count_lines "${LAB}/.lab/compose.nodes.yml" '^  mm-app-[0-9]*:$')" -eq 4
 check "lab from before the inbox: starts without a reset" contains "${OUT}" "Lab is up"
 check "lab from before the inbox: records the inbox port" grep -qx "INBUCKET_PORT=${INBOX_PORT}" "${LAB}/.lab/state.env"
+check "lab from before Keycloak: records the Keycloak port" grep -qx "KEYCLOAK_PORT=${KC_PORT}" "${LAB}/.lab/state.env"
+check "lab from before Keycloak: sets up SSO" grep -q "config set SamlSettings.Enable true" "${CALLS}"
+
+new_lab
+add_license
+seed_state 12.1.0
+echo "KEYCLOAK_PORT=${KC_PORT}" >> "${LAB}/.lab/state.env"
+printf 'MATTERMOST_VERSION=12.1.0\nKEYCLOAK_PORT=%s\n' "$(free_ports 1)" >> "${LAB}/lab.env"
+run_lab start
+check "changed Keycloak port: start fails" test "${RC}" -ne 0
+check "changed Keycloak port: names the setting" contains "${OUT}" "KEYCLOAK_PORT: lab has ${KC_PORT}"
 
 new_lab
 add_license
@@ -353,6 +411,20 @@ wait "${listener}" 2>/dev/null || true
 check "inbox port in use: start fails" test "${RC}" -ne 0
 check "inbox port in use: names the port" contains "${OUT}" "Port ${port} "
 check "inbox port in use: names the setting" contains "${OUT}" "INBUCKET_PORT"
+
+new_lab
+add_license
+port="$(free_ports 1)"
+python3 -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); time.sleep(30)' "${port}" &
+listener=$!
+sleep 1
+echo "KEYCLOAK_PORT=${port}" >> "${LAB}/lab.env"
+run_lab start
+kill "${listener}" 2>/dev/null || true
+wait "${listener}" 2>/dev/null || true
+check "Keycloak port in use: start fails" test "${RC}" -ne 0
+check "Keycloak port in use: names the port" contains "${OUT}" "Port ${port} "
+check "Keycloak port in use: names the setting" contains "${OUT}" "KEYCLOAK_PORT"
 
 new_lab
 add_license

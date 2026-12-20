@@ -1,6 +1,11 @@
 # shellcheck shell=bash
 
-RESET_REQUIRED_SETTINGS="MATTERMOST_VERSION MATTERMOST_SERVICE_ENVIRONMENT LAB_SUBNET MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT INBUCKET_PORT DB_PASSWORD GRAFANA_ADMIN_PASSWORD"
+# The LDAP directory's base DN and admin password. Fixed: the directory, the
+# Keycloak realm and Mattermost's LDAP settings all take them at creation.
+LDAP_BASE_DN=dc=planetexpress,dc=test
+LDAP_ADMIN_PASSWORD="admin"
+
+RESET_REQUIRED_SETTINGS="MATTERMOST_VERSION MATTERMOST_SERVICE_ENVIRONMENT LAB_SUBNET MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT INBUCKET_PORT KEYCLOAK_PORT DB_PASSWORD GRAFANA_ADMIN_PASSWORD KEYCLOAK_ADMIN_PASSWORD"
 
 load_settings() {
   # shellcheck source=/dev/null
@@ -11,7 +16,8 @@ load_settings() {
   fi
   validate_settings
   LAB_SUBNET_PREFIX="${LAB_SUBNET%.0/24}"
-  export LAB_SUBNET_PREFIX DB_PASSWORD GRAFANA_ADMIN_PASSWORD MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT INBUCKET_PORT
+  export LAB_SUBNET_PREFIX DB_PASSWORD GRAFANA_ADMIN_PASSWORD MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT INBUCKET_PORT \
+    KEYCLOAK_PORT KEYCLOAK_ADMIN_PASSWORD LDAP_BASE_DN LDAP_ADMIN_PASSWORD
 }
 
 validate_settings() {
@@ -23,7 +29,7 @@ validate_settings() {
   [[ "${MATTERMOST_SERVICE_ENVIRONMENT}" == production || "${MATTERMOST_SERVICE_ENVIRONMENT}" == test ]] \
     || die "MATTERMOST_SERVICE_ENVIRONMENT must be production or test, not '${MATTERMOST_SERVICE_ENVIRONMENT}'."
   local p
-  for p in MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT INBUCKET_PORT; do
+  for p in MATTERMOST_PORT MATTERMOST_HTTP_PORT GRAFANA_PORT PROMETHEUS_PORT INBUCKET_PORT KEYCLOAK_PORT; do
     if ! is_int "${!p}" || (( ${!p} < 1 || ${!p} > 65535 )); then
       die "${p} must be a port number, not '${!p}'."
     fi
@@ -46,7 +52,7 @@ is_int() { [[ "$1" =~ ^[0-9]+$ ]]; }
 
 state_file() { echo "${LAB_DIR}/.lab/state.env"; }
 
-# Postgres and Grafana take their passwords only when their data is first
+# Postgres, Grafana and Keycloak take their passwords only when their data is first
 # created, so the state file records a checksum of each, never the value.
 state_value() {
   case "$1" in

@@ -435,7 +435,9 @@ check "first start with OpenSearch: sets up search after SSO and before the clus
   test "$(line_of 'python3 - groups')" -lt "$(line_of 'config set ElasticsearchSettings.Backend')" \
     -a "$(line_of 'elasticsearch_post_indexing')" -lt "$(line_of 'python3 - mm-app-1')"
 check "first start with OpenSearch: records the engine" test "$(cat "${LAB}/.lab/search.env")" == "opensearch 2.19.9"
-check "first start with OpenSearch: prints the engine" contains "${OUT}" "opensearch 2.19.9"
+check "first start with OpenSearch: prints the engine" contains "${OUT}" "Search      opensearch 2.19.9"
+run_lab status
+check "status with OpenSearch: prints the engine" contains "${OUT}" "Search      opensearch 2.19.9"
 : > "${CALLS}"
 run_lab start
 check "second start with OpenSearch: leaves the search settings alone" test "$(count_lines "${CALLS}" 'ElasticsearchSettings')" -eq 0

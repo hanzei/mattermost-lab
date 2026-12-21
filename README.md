@@ -21,6 +21,9 @@ evaluation environment for Mattermost engineers, not a customer demo.
 - LDAP and SAML login through [Keycloak](https://www.keycloak.org), with an
   OpenLDAP directory behind it and one LDAP group synced to a team and a
   channel. See [SSO](#sso).
+- Optional enterprise search: one Elasticsearch or OpenSearch node of the
+  version you pick, with its metrics in Grafana and its logs in Loki. See
+  [Search](#search).
 - A light, steady load (mattermost-load-test-ng) runs through nginx from startup,
   so the dashboards show real traffic.
 
@@ -30,7 +33,7 @@ evaluation environment for Mattermost engineers, not a customer demo.
   Docker Compose v2 is the only other requirement.
 - Docker Desktop for Mac: turn on **Use Rosetta for x86_64/amd64 emulation on
   Apple Silicon** (Settings > General) with the **Apple Virtualization framework**
-  VMM. Give Docker at least 8 GB of memory.
+  VMM. Give Docker at least 8 GB of memory, 10 GB with search on.
 - Internet access on the first start: images, the Mattermost tarball, Parthenon
   and the load generator's source are downloaded and cached.
 - A Mattermost Enterprise license. Cluster mode and metrics need one; the repo
@@ -93,6 +96,8 @@ gitignored and wins over the example.
 | `PARTHENON_DIR` | empty | A local Parthenon checkout to use instead, e.g. to test a Parthenon change. |
 | `MATTERMOST_PORT`, `GRAFANA_PORT`, `PROMETHEUS_PORT`, `INBUCKET_PORT`, `KEYCLOAK_PORT` | 18065, 13000, 19090, 19001, 18081 | Bound to 127.0.0.1. Need `./lab reset` to change. Mattermost is HTTPS only. |
 | `MATTERMOST_HTTP_PORT` | 18080 | Plain HTTP, redirected to `https://localhost:<MATTERMOST_PORT>`. Bound to 127.0.0.1. Needs `./lab reset` to change. |
+| `SEARCH_ENGINE` | empty | `elasticsearch` or `opensearch` to run that engine for Mattermost's search; empty for database search. Change it any time. See [Search](#search). |
+| `SEARCH_VERSION` | empty | The engine's version. Empty means 8.19.26 for Elasticsearch and 2.19.9 for OpenSearch. Change it any time. |
 | `LAB_SUBNET` | 172.29.86.0/24 | Must not overlap another Docker network. Needs `./lab reset` to change. |
 | `DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD` | | Lab-local. Postgres, Grafana and Keycloak take them only when their data is created, so they need `./lab reset` to change. |
 
@@ -154,6 +159,9 @@ echo 'MATTERMOST_TARBALL=.cache/builds/mattermost-enterprise-linux-amd64.tar.gz'
    signing certificate, and links the `staff` group. `.lab/sso.done` marks it
    done (`./lab reset` deletes it). After that the System Console owns those
    settings: later starts don't touch them.
+8. With `SEARCH_ENGINE` set, starts that engine with the stock services, and
+   after SSO points Mattermost at it and queues the bulk index. See
+   [Search](#search).
 
 ## SSO
 
@@ -195,6 +203,43 @@ membership synced, so a sync has to resolve the nested `crew` group.
   the nesting in LDAP if a ticket needs it.
 - Keycloak runs in development mode on plain HTTP, and Mattermost reaches the
   directory over plain LDAP.
+
+## Search
+
+Set `SEARCH_ENGINE` (and `SEARCH_VERSION` for a specific version) in `lab.env`
+and run `./lab start`:
+
+```bash
+echo 'SEARCH_ENGINE=opensearch' >> lab.env
+echo 'SEARCH_VERSION=2.19.1' >> lab.env    # optional
+./lab start
+```
+
+- **What you get.** One node of the engine, `elasticsearch` or `opensearch` on
+  the lab network, on plain HTTP with security off. Mattermost has indexing,
+  searching and autocomplete on, and the engine has the `analysis-icu` plugin,
+  which Mattermost's post index needs. The engine gets a 1 GB heap.
+- **The bulk index.** Start queues a bulk index of the existing posts, users,
+  channels and files, and doesn't wait for it. Watch it in System Console >
+  Environment > Elasticsearch; searches miss older posts until it finishes.
+- **Switching.** Change `SEARCH_ENGINE` or `SEARCH_VERSION` and run
+  `./lab start`. It deletes the old engine and its index, points Mattermost at
+  the new one and queues a new bulk index; posts and users stay. Switching
+  between Elasticsearch and OpenSearch also restarts Mattermost on each node in
+  turn, since Mattermost picks its search code only when it starts. Empty
+  `SEARCH_ENGINE` to turn search off.
+- **Your changes stick.** Starting again with the same engine and version
+  leaves Mattermost's search settings alone, so changes made in the System
+  Console for a repro survive a restart.
+- **Versions.** Mattermost supports Elasticsearch 8 and 9 and OpenSearch 2
+  and 3. Other versions run: Mattermost logs a warning and connects anyway.
+  The image is built from the official one on the first start with a version,
+  which downloads the plugin.
+- **Looking inside.** Grafana has an Elasticsearch Exporter dashboard under
+  **search**, and the engine's log is in Loki as `service_name="search"`. There
+  is no Kibana or OpenSearch Dashboards and no host port; query the engine from
+  its container, for example
+  `docker exec mattermost-lab-opensearch-1 curl -s localhost:9200/_cat/indices`.
 
 ## Expected start times
 
@@ -273,9 +318,10 @@ To get a new certificate, stop the lab, delete `.cache/tls/` and run
 ## Tests
 
 - `tests/lab_test.sh`: fast, no Docker. Preflight, generated files, dashboards
-  and the order of the setup steps, SSO included.
+  and the order of the setup steps, SSO and search included.
 - `tests/e2e.sh`: the acceptance run against a real lab. Needs a license and
-  internet access, and takes about 30 minutes; it installs nodes several times.
+  internet access, and takes about 40 minutes; it installs nodes several times
+  and switches search from OpenSearch to Elasticsearch to off.
   Your `lab.env` is kept. Until Parthenon issue
   [#55](https://github.com/mm-tomreeve/implement/issues/55) is fixed, the
   "Mattermost logs from every node reach Loki" check can fail after a fresh

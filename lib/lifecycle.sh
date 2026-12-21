@@ -172,4 +172,7 @@ Inbucket    http://localhost:${INBUCKET_PORT}  (every email Mattermost sends)
 Keycloak    http://localhost:${KEYCLOAK_PORT}/admin/master/console/#/lab  (admin / ${KEYCLOAK_ADMIN_PASSWORD})
             edits the LDAP directory; users and groups are in the README
 EOF
+  if [[ -n "${SEARCH_ENGINE}" ]]; then
+    echo "Search      ${SEARCH_ENGINE} ${SEARCH_VERSION}  (System Console > Environment > Elasticsearch)"
+  fi
 }

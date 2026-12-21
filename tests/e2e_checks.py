@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """HTTP checks for tests/e2e.sh. Runs in a container on the lab network, so it
-reaches Prometheus, Loki, Grafana, nginx, Inbucket, Keycloak and every app node by name or address.
+reaches Prometheus, Loki, Grafana, nginx, Inbucket, Keycloak, the search engine
+and every app node by name or address.
 
     python3 e2e_checks.py <check> [args...]
 
@@ -402,6 +403,40 @@ def check_ldap_sync():
     return retry(attempt, seconds=300)
 
 
+def check_bulk_index(engine):
+    """The latest bulk index job succeeded, and the engine holds posts."""
+    auth = login(NGINX, lab_tls())
+
+    def attempt():
+        _, _, jobs = http("GET", NGINX + "/api/v4/jobs/type/elasticsearch_post_indexing?page=0&per_page=1",
+                          headers=auth, context=lab_tls())
+        status = jobs[0]["status"] if jobs else "none"
+        if status != "success":
+            return False, "latest bulk index job: %s" % status
+        _, _, count = http("GET", "http://%s:9200/_cat/count/*posts*?format=json" % engine)
+        docs = int(count[0]["count"]) if isinstance(count, list) and count else 0
+        return docs > 0, "bulk index succeeded; %s holds %d posts" % (engine, docs)
+    return retry(attempt, seconds=900, every=15)
+
+
+def check_search_finds_old_post():
+    """Searching for a word from a channel's oldest post finds that post."""
+    auth = login(NGINX, lab_tls())
+    channel = first_channel(NGINX, auth)
+    _, _, page = http("GET", "%s/api/v4/channels/%s/posts?per_page=200" % (NGINX, channel["id"]),
+                      headers=auth, context=lab_tls())
+    posts = sorted(page["posts"].values(), key=lambda p: p["create_at"])
+    post, word = next((p, w) for p in posts for w in re.findall(r"[a-z]{7,}", p["message"].lower()))
+
+    def attempt():
+        _, _, found = http("POST", "%s/api/v4/teams/%s/posts/search" % (NGINX, channel["team_id"]),
+                           {"terms": word, "is_or_search": False}, headers=auth, context=lab_tls())
+        hits = found.get("order", []) if isinstance(found, dict) else []
+        return post["id"] in hits, "search for %r: %d hits, post %s %s" % (
+            word, len(hits), post["id"], "found" if post["id"] in hits else "missing")
+    return retry(attempt)
+
+
 def check_keycloak_set_email(user, email):
     """Changes a user's email through Keycloak's admin API, which writes it to LDAP."""
     auth = keycloak_admin()
@@ -450,6 +485,8 @@ CHECKS = {
     "ldap-sync": check_ldap_sync,
     "keycloak-set-email": check_keycloak_set_email,
     "keycloak-leave-group": check_keycloak_leave_group,
+    "bulk-index": check_bulk_index,
+    "search-finds-old-post": check_search_finds_old_post,
 }
 
 if __name__ == "__main__":

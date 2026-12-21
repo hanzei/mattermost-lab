@@ -125,6 +125,12 @@ cluster_reports_missing() {
   echo "cluster check never reported mm-app-2 missing: ${out}"
   return 1
 }
+# No container or index volume of the engine is left.
+engine_gone() {
+  local left
+  left="$(docker ps -a --format '{{.Names}}' --filter "name=${COMPOSE_PROJECT_NAME}-$1-1"; docker volume ls -q --filter "name=${COMPOSE_PROJECT_NAME}_$1-data")"
+  [[ -z "${left}" ]] || { echo "left over: ${left}"; return 1; }
+}
 load_quiet() {
   local errors
   docker ps --filter "name=${COMPOSE_PROJECT_NAME}-loadtest-1" --filter status=running --format '{{.Names}}' | grep -q loadtest || { echo "load container not running"; return 1; }
@@ -224,6 +230,36 @@ echo "== Cluster check names a missing node"
 in_node 2 systemctl stop mattermost
 check "Cluster check reports mm-app-2 missing" cluster_reports_missing mm-app-1 mm-app-2
 in_node 2 systemctl start mattermost
+
+echo "== Search"
+SEARCH_POST_ID="$(http_check create-post "$(node_ip 1)" 2>/dev/null | sed -n 's/^POST_ID=//p')"
+use_settings "NODE_COUNT=2" "SEARCH_ENGINE=opensearch"
+PHASE_NOTE="OpenSearch on"
+run_lab start
+check "Start with OpenSearch succeeds" lab_ok
+check "It restarts Mattermost for the new backend" lab_said "restarted Mattermost for the new engine"
+check "mm-app-2 searches with OpenSearch" config_value_on 2 ElasticsearchSettings.Backend '"opensearch"'
+check "The bulk index fills OpenSearch" http_check bulk-index opensearch
+check "Search finds a post from before search was on" http_check search-finds-old-post
+check "Prometheus scrapes the search exporter" http_check prom-up search opensearch
+check "OpenSearch's log reaches Loki" http_check loki '{service_name="search"}' 'opensearch'
+run_lab start
+check "A second start leaves search alone" lab_said "opensearch 2.19.9 already set up"
+use_settings "NODE_COUNT=2" "SEARCH_ENGINE=elasticsearch"
+PHASE_NOTE="switch to Elasticsearch"
+run_lab start
+check "Switching to Elasticsearch succeeds" lab_ok
+check "No OpenSearch container or index is left" engine_gone opensearch
+check "mm-app-2 searches with Elasticsearch" config_value_on 2 ElasticsearchSettings.Backend '"elasticsearch"'
+check "The bulk index fills Elasticsearch" http_check bulk-index elasticsearch
+check "Search finds the old post through Elasticsearch" http_check search-finds-old-post
+use_settings "NODE_COUNT=2"
+PHASE_NOTE="search off"
+run_lab start
+check "Turning search off succeeds" lab_ok
+check "mm-app-2 has indexing off" config_value_on 2 ElasticsearchSettings.EnableIndexing false
+check "No Elasticsearch container or index is left" engine_gone elasticsearch
+check "Posts survive the switches" http_check post "$(node_ip 1)" "${SEARCH_POST_ID}" present
 
 echo "== Stop and start keep data"
 POST_ID="$(http_check create-post "$(node_ip 1)" 2>/dev/null | sed -n 's/^POST_ID=//p')"

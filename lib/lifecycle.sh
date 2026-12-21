@@ -92,13 +92,15 @@ cmd_stop() {
 }
 
 cmd_reset() {
+  # Gone first, so a reset that fails halfway still sets up SSO on the next start.
+  rm -f "$(sso_marker)"
   compose down -v --remove-orphans
   # The shared files belong to UID 2000, which a host user can't delete on Linux.
   if [[ -d "${LAB_DIR}/data" ]]; then
     docker run --rm --platform linux/amd64 -v "${LAB_DIR}/data:/data" "$(node_base_image)" \
       find /data -mindepth 1 -delete || die "Clearing ${LAB_DIR}/data failed."
   fi
-  rm -f "$(state_file)" "$(token_file)" "$(sso_marker)"
+  rm -f "$(state_file)" "$(token_file)"
   rm -rf "${LAB_DIR}/.lab/logs"
   say "Lab reset. Downloads and nginx's certificate in .cache/ were kept."
 }

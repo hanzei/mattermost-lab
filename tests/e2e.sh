@@ -14,6 +14,8 @@ die() { printf 'Error: %b\n' "$*" >&2; exit 1; }
 . "${LAB_DIR}/lib/install.sh"
 # shellcheck source=lib/seed.sh
 . "${LAB_DIR}/lib/seed.sh"
+# shellcheck source=lib/search.sh
+. "${LAB_DIR}/lib/search.sh"
 # shellcheck source=lib/python_image.sh
 . "${LAB_DIR}/lib/python_image.sh"
 LOG_DIR="${REPO_DIR}/.lab/e2e"

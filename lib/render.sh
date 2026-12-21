@@ -13,6 +13,7 @@ render_files() {
   write_file prometheus/targets/mattermost.json render_targets 8067
   write_file prometheus/targets/node.json render_targets 9100
   write_file prometheus/targets/otelcol.json render_targets 8888
+  write_file prometheus/targets/search.json render_search_targets
 }
 
 # Writes the output of the command after the path to .lab/<path>.

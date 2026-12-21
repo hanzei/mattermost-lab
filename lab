@@ -33,6 +33,8 @@ die_with_log() { tail -n 20 "$1" >&2; shift; die "$@"; }
 . "${LAB_DIR}/lib/install.sh"
 # shellcheck source=lib/seed.sh
 . "${LAB_DIR}/lib/seed.sh"
+# shellcheck source=lib/search.sh
+. "${LAB_DIR}/lib/search.sh"
 
 usage() { sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 

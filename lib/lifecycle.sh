@@ -49,6 +49,7 @@ cmd_start() {
   # shellcheck disable=SC2086  # service lists are space-separated on purpose
   compose up -d --remove-orphans ${STOCK_SERVICES} > "${log}" 2>&1 \
     || die_with_log "${log}" "Starting the stock services failed."
+  start_search
   # shellcheck disable=SC2046
   compose up -d --no-recreate $(node_services) >> "${log}" 2>&1 \
     || die_with_log "${log}" "Starting the app nodes failed."
@@ -95,7 +96,7 @@ cmd_stop() {
 cmd_reset() {
   # Gone first, so a reset that fails halfway still gets a new token and SSO
   # setup on the next start.
-  rm -f "$(sso_marker)" "$(token_file)"
+  rm -f "$(sso_marker)" "$(token_file)" "$(search_record)"
   compose down -v --remove-orphans
   # The shared files belong to UID 2000, which a host user can't delete on Linux.
   if [[ -d "${LAB_DIR}/data" ]]; then

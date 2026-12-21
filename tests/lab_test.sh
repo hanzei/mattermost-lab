@@ -26,6 +26,7 @@ new_lab() {
 #!/usr/bin/env bash
 echo "\$*" >> "${CALLS}"
 case "\$*" in
+  *" build --quiet elasticsearch"|*" build --quiet opensearch") echo "built with SEARCH_VERSION=\${SEARCH_VERSION}" >> "${CALLS}" ;;
   "info --format {{.MemTotal}}") echo "\${FAKE_MEM:-17179869184}" ;;
   run*"uname -m") echo x86_64 ;;
   "network ls -q") echo net1 ;;
@@ -67,6 +68,9 @@ seed_pre_https_state() {
     "$1" "${MM_PORT}" "${GF_PORT}" "${PROM_PORT}" "$(printf mattermost-lab-db | cksum | cut -d' ' -f1)" "$(printf admin | cksum | cut -d' ' -f1)" \
     > "${LAB}/.lab/state.env"
 }
+
+# The search engine and version a lab last set Mattermost up with.
+seed_search_record() { mkdir -p "${LAB}/.lab"; echo "$1" > "${LAB}/.lab/search.env"; }
 
 add_license() { echo "license" > "${LAB}/license/${1:-mattermost.mattermost-license}"; }
 
@@ -339,6 +343,68 @@ printf 'SEARCH_ENGINE=opensearch\nSEARCH_VERSION=2.x\n' >> "${LAB}/lab.env"
 run_lab start
 check "malformed search version: start fails" test "${RC}" -ne 0
 check "malformed search version: shows the format" contains "${OUT}" "SEARCH_VERSION must look like"
+
+new_lab
+add_license
+run_lab start
+check "search off: no engine started" test "$(count_lines "${CALLS}" 'up -d elasticsearch\|up -d opensearch\|build --quiet elasticsearch\|build --quiet opensearch')" -eq 0
+check "search off: no engine removed" test "$(count_lines "${CALLS}" 'rm -sf elasticsearch')" -eq 0
+check "search off: no search target" test "$(tr -d ' \n' < "${LAB}/.lab/prometheus/targets/search.json")" == "[]"
+
+new_lab
+add_license
+echo "SEARCH_ENGINE=elasticsearch" >> "${LAB}/lab.env"
+run_lab start
+check "Elasticsearch: start succeeds" test "${RC}" -eq 0
+check "Elasticsearch: builds the default version" grep -qx "built with SEARCH_VERSION=8.19.26" "${CALLS}"
+check "Elasticsearch: starts the engine and its exporter" grep -q " up -d elasticsearch search-exporter$" "${CALLS}"
+check "Elasticsearch: starts it before the app nodes" test "$(line_of 'up -d elasticsearch')" -lt "$(line_of 'up -d --no-recreate mm-app-1')"
+check "Elasticsearch: the search target names the exporter" \
+  test "$(python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))[0]; print(t["targets"][0], t["labels"]["instance"])' "${LAB}/.lab/prometheus/targets/search.json")" == "search-exporter:9114 elasticsearch"
+check "Elasticsearch: a change of engine needs no reset" test "$(count_lines "${LAB}/.lab/state.env" SEARCH)" -eq 0
+
+new_lab
+add_license
+printf 'SEARCH_ENGINE=elasticsearch\nSEARCH_VERSION=7.17.25\n' >> "${LAB}/lab.env"
+run_lab start
+check "unsupported search version: start succeeds" test "${RC}" -eq 0
+check "unsupported search version: builds it" grep -qx "built with SEARCH_VERSION=7.17.25" "${CALLS}"
+
+new_lab
+add_license
+seed_search_record "elasticsearch 8.19.26"
+echo "SEARCH_ENGINE=opensearch" >> "${LAB}/lab.env"
+run_lab start
+check "switch to OpenSearch: removes both engines and the exporter" grep -q " rm -sf elasticsearch opensearch search-exporter$" "${CALLS}"
+check "switch to OpenSearch: deletes the Elasticsearch index" grep -q "volume rm -f mattermost-lab_elasticsearch-data" "${CALLS}"
+check "switch to OpenSearch: starts OpenSearch after the removal" test "$(line_of 'rm -sf elasticsearch')" -lt "$(line_of 'up -d opensearch search-exporter')"
+check "switch to OpenSearch: builds the OpenSearch default" grep -qx "built with SEARCH_VERSION=2.19.9" "${CALLS}"
+
+new_lab
+add_license
+seed_search_record "opensearch 2.19.8"
+printf 'SEARCH_ENGINE=opensearch\nSEARCH_VERSION=2.19.9\n' >> "${LAB}/lab.env"
+run_lab start
+check "new OpenSearch version: deletes the old index" grep -q "volume rm -f .*mattermost-lab_opensearch-data" "${CALLS}"
+check "new OpenSearch version: starts the new one" grep -q " up -d opensearch search-exporter$" "${CALLS}"
+
+new_lab
+add_license
+seed_search_record "opensearch 2.19.9"
+echo "SEARCH_ENGINE=opensearch" >> "${LAB}/lab.env"
+run_lab start
+check "unchanged search: removes nothing" test "$(count_lines "${CALLS}" 'rm -sf elasticsearch\|volume rm')" -eq 0
+check "unchanged search: starts the engine" grep -q " up -d opensearch search-exporter$" "${CALLS}"
+
+new_lab
+add_license
+seed_search_record "opensearch 2.19.9"
+run_lab start
+check "search turned off: removes the engines and the exporter" grep -q " rm -sf elasticsearch opensearch search-exporter$" "${CALLS}"
+check "search turned off: deletes the index" grep -q "volume rm -f .*mattermost-lab_opensearch-data" "${CALLS}"
+check "search turned off: starts no engine" test "$(count_lines "${CALLS}" 'up -d opensearch\|up -d elasticsearch')" -eq 0
+run_lab reset
+check "reset: forgets the search engine" test ! -e "${LAB}/.lab/search.env"
 
 new_lab
 add_license

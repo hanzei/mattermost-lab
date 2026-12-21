@@ -237,9 +237,17 @@ def check_password_reset_mail(user):
 
 
 def check_nginx_untrusted():
-    """Without the lab's certificate, the connection fails verification."""
+    """Without the lab's certificate, the connection fails verification. The
+    lab's certificate is taken out of the default trust store first: OrbStack
+    copies the host's trusted certificates into containers, so after ./lab trust
+    the store has it."""
+    lab = "".join(open(LAB_CERT).read().split())
+    with open(ssl.get_default_verify_paths().cafile) as bundle:
+        pems = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", bundle.read(), re.S)
+    others = [pem for pem in pems if "".join(pem.split()) != lab]
+    context = ssl.create_default_context(cadata="\n".join(others))
     try:
-        http("GET", NGINX + "/api/v4/system/ping")
+        http("GET", NGINX + "/api/v4/system/ping", context=context)
     except urllib.error.URLError as err:
         ok = isinstance(err.reason, ssl.SSLCertVerificationError)
         return ok, "default trust store: %s" % err.reason

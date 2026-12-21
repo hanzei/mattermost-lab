@@ -76,13 +76,13 @@ ldap_values() {
   docker exec "${COMPOSE_PROJECT_NAME}-openldap-1" ldapsearch -x -LLL -o ldif-wrap=no -H ldap://localhost \
     -D "uid=admin,${LDAP_BASE_DN}" -w "${LDAP_ADMIN_PASSWORD}" -b "${LDAP_BASE_DN}" "$1" "$2" | sed -n "s/^$2: //p"
 }
-ldap_has() { ldap_values "$1" "$2" | grep -qx -- "$3" || { echo "$2 of $1: $(ldap_values "$1" "$2" | tr '\n' ' ')"; return 1; }; }
+ldap_has() { ldap_values "$1" "$2" | grep -qxF -- "$3" || { echo "$2 of $1: $(ldap_values "$1" "$2" | tr '\n' ' ')"; return 1; }; }
 # The entry must be readable, so a failed search can't pass as "lacks".
 ldap_lacks() {
   local values
   [[ -n "$(ldap_values "$1" dn)" ]] || { echo "no entry for $1"; return 1; }
   values="$(ldap_values "$1" "$2")" || { echo "searching $2 of $1 failed"; return 1; }
-  ! grep -qx -- "$3" <<<"${values}" || { echo "$2 of $1 still has $3"; return 1; }
+  ! grep -qxF -- "$3" <<<"${values}" || { echo "$2 of $1 still has $3"; return 1; }
 }
 ten_ldap_users() { [[ "$(ldap_values '(objectClass=inetOrgPerson)' uid | wc -l | tr -d ' ')" == 10 ]]; }
 keycloak_console() { curl -fsS -o /dev/null "http://localhost:${KEYCLOAK_PORT}/admin/master/console/"; }

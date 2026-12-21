@@ -43,9 +43,7 @@ setup_search() {
   fi
   : > "${LAB_DIR}/${SEARCH_LOG}"
   if [[ -z "${SEARCH_ENGINE}" ]]; then
-    for setting in EnableAutocomplete EnableSearching EnableIndexing; do
-      search_config_set "ElasticsearchSettings.${setting}" false
-    done
+    set_search_switches false
     rm -f "$(search_record)"
     echo "    search turned off"
     return 0
@@ -53,7 +51,7 @@ setup_search() {
   wait_for_search_engine
   backend="$(search_mmctl config get ElasticsearchSettings.Backend)"
   # Mattermost connects again when indexing comes back on, to the new engine.
-  search_config_set ElasticsearchSettings.EnableIndexing false
+  set_search_switches false
   for setting in \
     "Backend ${SEARCH_ENGINE}" \
     "ConnectionURL http://${SEARCH_ENGINE}:9200" \
@@ -64,13 +62,21 @@ setup_search() {
   done
   # Mattermost picks its Elasticsearch or OpenSearch code only when it starts.
   [[ "${backend}" == "\"${SEARCH_ENGINE}\"" ]] || restart_nodes
-  for setting in EnableIndexing EnableSearching EnableAutocomplete; do
-    search_config_set "ElasticsearchSettings.${setting}" true
-  done
+  set_search_switches true
   wait_for_search_templates
   queue_bulk_index
   echo "${wanted}" > "$(search_record)"
   echo "    Mattermost searches with ${wanted}; the bulk index is queued (System Console > Environment > Elasticsearch)"
+}
+
+# Mattermost refuses searching or autocomplete without indexing, so indexing
+# goes on first and off last.
+set_search_switches() {
+  local setting settings="EnableIndexing EnableSearching EnableAutocomplete"
+  [[ "$1" == true ]] || settings="EnableAutocomplete EnableSearching EnableIndexing"
+  for setting in ${settings}; do
+    search_config_set "ElasticsearchSettings.${setting}" "$1"
+  done
 }
 
 search_mmctl() {

@@ -449,6 +449,8 @@ run_lab start
 for setting in EnableIndexing EnableSearching EnableAutocomplete; do
   check "search turned off: turns ${setting} off" grep -q "config set ElasticsearchSettings.${setting} false$" "${CALLS}"
 done
+check "search turned off: turns indexing off last" \
+  test "$(line_of 'EnableSearching false')" -lt "$(line_of 'EnableIndexing false')"
 check "search turned off: queues no bulk index" test "$(count_lines "${CALLS}" 'elasticsearch_post_indexing')" -eq 0
 check "search turned off: forgets the engine" test ! -e "${LAB}/.lab/search.env"
 : > "${CALLS}"
@@ -467,6 +469,9 @@ run_lab start
 check "new Elasticsearch version: restarts no node" test "$(count_lines "${CALLS}" 'systemctl restart')" -eq 0
 check "new Elasticsearch version: turns indexing off and on again" \
   test "$(line_of 'EnableIndexing false')" -lt "$(line_of 'EnableIndexing true')"
+check "new Elasticsearch version: turns autocomplete and searching off before indexing" \
+  test "$(line_of 'EnableAutocomplete false')" -lt "$(line_of 'EnableSearching false')" \
+    -a "$(line_of 'EnableSearching false')" -lt "$(line_of 'EnableIndexing false')"
 check "new Elasticsearch version: queues a new bulk index" grep -q 'elasticsearch_post_indexing' "${CALLS}"
 echo "SEARCH_ENGINE=opensearch" >> "${LAB}/lab.env"
 : > "${CALLS}"

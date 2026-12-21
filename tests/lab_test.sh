@@ -26,7 +26,7 @@ new_lab() {
 #!/usr/bin/env bash
 echo "\$*" >> "${CALLS}"
 case "\$*" in
-  "info --format {{.MemTotal}}") echo 17179869184 ;;
+  "info --format {{.MemTotal}}") echo "\${FAKE_MEM:-17179869184}" ;;
   run*"uname -m") echo x86_64 ;;
   "network ls -q") echo net1 ;;
   "network inspect"*) printf '%b' "\${FAKE_NETWORKS:-bridge 172.17.0.0/16\n}" ;;
@@ -324,6 +324,29 @@ run_lab start
 check "start after a failed SSO setup: succeeds" test "${RC}" -eq 0
 check "start after a failed SSO setup: runs the setup again" grep -q "python3 - groups" "${CALLS}"
 check "start after a failed SSO setup: marks SSO as set up" test -f "${LAB}/.lab/sso.done"
+
+new_lab
+add_license
+echo "SEARCH_ENGINE=solr" >> "${LAB}/lab.env"
+run_lab start
+check "unknown search engine: start fails" test "${RC}" -ne 0
+check "unknown search engine: names the allowed values" contains "${OUT}" "SEARCH_ENGINE must be empty, elasticsearch or opensearch"
+check "unknown search engine: nothing started" test "$(count_lines "${CALLS}" ' up -d')" -eq 0
+
+new_lab
+add_license
+printf 'SEARCH_ENGINE=opensearch\nSEARCH_VERSION=2.x\n' >> "${LAB}/lab.env"
+run_lab start
+check "malformed search version: start fails" test "${RC}" -ne 0
+check "malformed search version: shows the format" contains "${OUT}" "SEARCH_VERSION must look like"
+
+new_lab
+add_license
+FAKE_MEM=$((9 * 1024 * 1024 * 1024)) run_lab start
+check "9 GB without search: no memory warning" test "${OUT}" == "${OUT/lab wants at least/}"
+echo "SEARCH_ENGINE=elasticsearch" >> "${LAB}/lab.env"
+FAKE_MEM=$((9 * 1024 * 1024 * 1024)) run_lab start
+check "9 GB with search: warns about memory" contains "${OUT}" "the lab wants at least 10 GB"
 
 new_lab
 add_license

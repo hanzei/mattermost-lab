@@ -84,11 +84,13 @@ cidr_parts() {
 }
 
 check_memory() {
-  local mem
+  local mem want=8
+  # The search engine adds a 1 GB heap plus the JVM's own memory.
+  [[ -n "${SEARCH_ENGINE}" ]] && want=10
   mem="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
   # Docker Desktop reports a little less than the VM size it was given.
-  if is_int "${mem}" && (( mem < 7500 * 1024 * 1024 )); then
-    warn "Docker has $(( mem / 1024 / 1024 )) MB of memory; the lab wants at least 8 GB. Raise it in Docker's settings if startup struggles."
+  if is_int "${mem}" && (( mem < (want * 1000 - 500) * 1024 * 1024 )); then
+    warn "Docker has $(( mem / 1024 / 1024 )) MB of memory; the lab wants at least ${want} GB. Raise it in Docker's settings if startup struggles."
   fi
   return 0
 }

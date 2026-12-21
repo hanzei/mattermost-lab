@@ -18,6 +18,10 @@ finish_start() {
   setup_sso
   phase_end
 
+  phase_start "Setting up search"
+  setup_search
+  phase_end
+
   phase_start "Checking the cluster"
   check_cluster
   phase_end
@@ -48,15 +52,18 @@ start_load() {
 local_api() { in_first curl -sS --max-time 10 --unix-socket "${LOCAL_SOCKET}" "http://localhost$1"; }
 
 wait_for_nodes() {
-  local i ip deadline
-  for (( i = 1; i <= NODE_COUNT; i++ )); do
-    ip="$(node_ip "${i}")"
-    deadline=$(( $(date +%s) + 300 ))
-    until in_first curl -fsS --max-time 5 -o /dev/null "http://${ip}:8065/api/v4/system/ping" 2>/dev/null; do
-      (( $(date +%s) < deadline )) \
-        || die "$(node_name "${i}") didn't answer on ${ip}:8065 within 5 minutes. Look at its install log in .lab/logs/, or run: docker exec ${COMPOSE_PROJECT_NAME}-$(node_name "${i}")-1 journalctl -u mattermost"
-      sleep 5
-    done
+  local i
+  for (( i = 1; i <= NODE_COUNT; i++ )); do wait_for_node "${i}"; done
+}
+
+wait_for_node() {
+  local ip deadline
+  ip="$(node_ip "$1")"
+  deadline=$(( $(date +%s) + 300 ))
+  until in_first curl -fsS --max-time 5 -o /dev/null "http://${ip}:8065/api/v4/system/ping" 2>/dev/null; do
+    (( $(date +%s) < deadline )) \
+      || die "$(node_name "$1") didn't answer on ${ip}:8065 within 5 minutes. Look at its install log in .lab/logs/, or run: docker exec ${COMPOSE_PROJECT_NAME}-$(node_name "$1")-1 journalctl -u mattermost"
+    sleep 5
   done
 }
 

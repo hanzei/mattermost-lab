@@ -33,6 +33,9 @@ case "\$*" in
   "network inspect"*) printf '%b' "\${FAKE_NETWORKS:-bridge 172.17.0.0/16\n}" ;;
   *"systemctl is-system-running") echo running ;;
   *"/api/v4/users/username/sysadmin") echo '{"username":"sysadmin"}' ;;
+  *"config get ElasticsearchSettings.Backend") echo "\"\${FAKE_BACKEND:-elasticsearch}\"" ;;
+  *"config set ElasticsearchSettings.Backend"*) [[ -z "\${FAKE_SEARCH_FAIL:-}" ]] || { echo "search settings refused" >&2; exit 1; } ;;
+  *'{"type":"elasticsearch_post_indexing"}'*) echo '{"id":"bulkjob","type":"elasticsearch_post_indexing","status":"pending"}' ;;
   *"config set EmailSettings.SMTPServer"*) [[ -z "\${FAKE_EMAIL_FAIL:-}" ]] || { echo "email settings refused" >&2; exit 1; } ;;
   *"config set LdapSettings.LdapServer"*) [[ -z "\${FAKE_LDAP_FAIL:-}" ]] || { echo "ldap settings refused" >&2; exit 1; } ;;
   *"python3 - groups") [[ -z "\${FAKE_GROUPS_FAIL:-}" ]] || { echo "group link refused" >&2; exit 1; } ;;
@@ -405,6 +408,77 @@ check "search turned off: deletes the index" grep -q "volume rm -f .*mattermost-
 check "search turned off: starts no engine" test "$(count_lines "${CALLS}" 'up -d opensearch\|up -d elasticsearch')" -eq 0
 run_lab reset
 check "reset: forgets the search engine" test ! -e "${LAB}/.lab/search.env"
+
+new_lab
+add_license
+echo "SEARCH_ENGINE=opensearch" >> "${LAB}/lab.env"
+run_lab start
+check "first start with OpenSearch: succeeds" test "${RC}" -eq 0
+check "first start with OpenSearch: turns indexing off before connecting" \
+  test "$(line_of 'config set ElasticsearchSettings.EnableIndexing false')" -lt "$(line_of 'config set ElasticsearchSettings.Backend opensearch')"
+for setting in "Backend opensearch" "ConnectionURL http://opensearch:9200" "Username " "Password " "Sniff false"; do
+  check "first start with OpenSearch: sets ${setting% *}" grep -q -- "mm-app-1 .*mmctl --local config set ElasticsearchSettings.${setting}\$" "${CALLS}"
+done
+check "first start with OpenSearch: restarts every node, one at a time" \
+  test "$(grep -o 'mm-app-[0-9] systemctl restart mattermost' "${CALLS}" | tr '\n' ' ')" == "mm-app-1 systemctl restart mattermost mm-app-2 systemctl restart mattermost "
+check "first start with OpenSearch: restarts after connecting and before turning indexing on" \
+  test "$(line_of 'config set ElasticsearchSettings.Sniff false')" -lt "$(line_of 'systemctl restart mattermost')" \
+    -a "$(grep -n 'systemctl restart mattermost' "${CALLS}" | tail -1 | cut -d: -f1)" -lt "$(line_of 'config set ElasticsearchSettings.EnableIndexing true')"
+for setting in EnableIndexing EnableSearching EnableAutocomplete; do
+  check "first start with OpenSearch: turns ${setting} on" grep -q "config set ElasticsearchSettings.${setting} true$" "${CALLS}"
+done
+check "first start with OpenSearch: waits for Mattermost's templates before the bulk index" \
+  test "$(line_of 'config set ElasticsearchSettings.EnableAutocomplete true')" -lt "$(line_of '_index_template')" \
+    -a "$(line_of '_index_template')" -lt "$(line_of 'elasticsearch_post_indexing')"
+check "first start with OpenSearch: queues the bulk index" grep -q 'elasticsearch_post_indexing' "${CALLS}"
+check "first start with OpenSearch: sets up search after SSO and before the cluster check" \
+  test "$(line_of 'python3 - groups')" -lt "$(line_of 'config set ElasticsearchSettings.Backend')" \
+    -a "$(line_of 'elasticsearch_post_indexing')" -lt "$(line_of 'python3 - mm-app-1')"
+check "first start with OpenSearch: records the engine" test "$(cat "${LAB}/.lab/search.env")" == "opensearch 2.19.9"
+check "first start with OpenSearch: prints the engine" contains "${OUT}" "opensearch 2.19.9"
+: > "${CALLS}"
+run_lab start
+check "second start with OpenSearch: leaves the search settings alone" test "$(count_lines "${CALLS}" 'ElasticsearchSettings')" -eq 0
+check "second start with OpenSearch: queues no bulk index" test "$(count_lines "${CALLS}" 'elasticsearch_post_indexing')" -eq 0
+check "second start with OpenSearch: restarts no node" test "$(count_lines "${CALLS}" 'systemctl restart')" -eq 0
+echo "SEARCH_ENGINE=" >> "${LAB}/lab.env"
+: > "${CALLS}"
+run_lab start
+for setting in EnableIndexing EnableSearching EnableAutocomplete; do
+  check "search turned off: turns ${setting} off" grep -q "config set ElasticsearchSettings.${setting} false$" "${CALLS}"
+done
+check "search turned off: queues no bulk index" test "$(count_lines "${CALLS}" 'elasticsearch_post_indexing')" -eq 0
+check "search turned off: forgets the engine" test ! -e "${LAB}/.lab/search.env"
+: > "${CALLS}"
+run_lab start
+check "search off again: leaves the search settings alone" test "$(count_lines "${CALLS}" 'ElasticsearchSettings')" -eq 0
+
+new_lab
+add_license
+echo "SEARCH_ENGINE=elasticsearch" >> "${LAB}/lab.env"
+run_lab start
+check "first start with Elasticsearch: restarts no node" test "$(count_lines "${CALLS}" 'systemctl restart')" -eq 0
+check "first start with Elasticsearch: queues the bulk index" grep -q 'elasticsearch_post_indexing' "${CALLS}"
+printf 'SEARCH_VERSION=9.2.0\n' >> "${LAB}/lab.env"
+: > "${CALLS}"
+run_lab start
+check "new Elasticsearch version: restarts no node" test "$(count_lines "${CALLS}" 'systemctl restart')" -eq 0
+check "new Elasticsearch version: turns indexing off and on again" \
+  test "$(line_of 'EnableIndexing false')" -lt "$(line_of 'EnableIndexing true')"
+check "new Elasticsearch version: queues a new bulk index" grep -q 'elasticsearch_post_indexing' "${CALLS}"
+echo "SEARCH_ENGINE=opensearch" >> "${LAB}/lab.env"
+: > "${CALLS}"
+FAKE_BACKEND=elasticsearch run_lab start
+check "switch to OpenSearch: restarts the nodes" test "$(count_lines "${CALLS}" 'systemctl restart mattermost')" -eq 2
+
+new_lab
+add_license
+echo "SEARCH_ENGINE=opensearch" >> "${LAB}/lab.env"
+FAKE_SEARCH_FAIL=1 run_lab start
+check "search settings refused: start fails" test "${RC}" -ne 0
+check "search settings refused: points at the log" contains "${OUT}" ".lab/logs/search.log"
+check "search settings refused: shows the log" contains "${OUT}" "search settings refused"
+check "search settings refused: engine not recorded" test ! -e "${LAB}/.lab/search.env"
 
 new_lab
 add_license

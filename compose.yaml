@@ -23,6 +23,9 @@ volumes:
   openldap-data:
   openldap-config:
   keycloak-data:
+  elasticsearch-data:
+  opensearch-data:
+  search-logs:
 
 services:
   postgres:
@@ -207,6 +210,77 @@ services:
       interval: 5s
       timeout: 5s
       retries: 60
+    restart: unless-stopped
+
+  # The search engine, when SEARCH_ENGINE is set: one node, plain HTTP, no
+  # security, so nothing fails on certificates. Each engine has its own profile
+  # and index volume; ./lab starts the one lab.env names and removes the other.
+  # Both answer as "search" too, which the exporter uses. Disk watermarks are
+  # off so a full laptop disk can't make the indices read-only.
+  elasticsearch:
+    build:
+      context: ./images/elasticsearch
+      args:
+        VERSION: ${SEARCH_VERSION:-none}
+    image: mattermost-lab-elasticsearch:${SEARCH_VERSION:-none}
+    profiles: [elasticsearch]
+    hostname: elasticsearch
+    environment:
+      cluster.name: mattermost-lab
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+      # JSON logs in logs/, where the log collector reads them.
+      ES_LOG_STYLE: file
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+      - search-logs:/usr/share/elasticsearch/logs
+    networks:
+      lab:
+        aliases: [search]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
+  opensearch:
+    build:
+      context: ./images/opensearch
+      args:
+        VERSION: ${SEARCH_VERSION:-none}
+    image: mattermost-lab-opensearch:${SEARCH_VERSION:-none}
+    profiles: [opensearch]
+    hostname: opensearch
+    environment:
+      cluster.name: mattermost-lab
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+      - search-logs:/usr/share/opensearch/logs
+    networks:
+      lab:
+        aliases: [search]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
+  # Search engine metrics for Prometheus; reads Elasticsearch and OpenSearch alike.
+  search-exporter:
+    image: quay.io/prometheuscommunity/elasticsearch-exporter:v1.11.0@sha256:a056739b095df4baaa076f0b31321394233da9a240eeada2623d1b028b7ee7a6
+    profiles: [elasticsearch, opensearch]
+    hostname: search-exporter
+    command: ["--es.uri=http://search:9200"]
+    networks: [lab]
     restart: unless-stopped
 
   # Steady light traffic through nginx. ./lab starts it last, once the cluster

@@ -7,9 +7,10 @@ STOCK_SERVICES="postgres postgres-exporter nginx nginx-exporter log-collector lo
 compose() {
   local files=(-f "${LAB_DIR}/compose.yaml")
   [[ -f "${LAB_DIR}/.lab/compose.nodes.yml" ]] && files+=(-f "${LAB_DIR}/.lab/compose.nodes.yml")
-  # The load generator has its own profile so `up` of the other services leaves
-  # it alone; naming the profile here lets stop, down and ps reach it too.
-  COMPOSE_PROFILES=load docker compose --project-name "${COMPOSE_PROJECT_NAME}" \
+  # The load generator and the search engines have profiles of their own, so
+  # that `up` of the other services leaves them alone. Naming the profiles here
+  # lets stop, down and ps reach them too; `up` always names its services.
+  COMPOSE_PROFILES=load,elasticsearch,opensearch docker compose --project-name "${COMPOSE_PROJECT_NAME}" \
     --project-directory "${LAB_DIR}" "${files[@]}" "$@"
 }
 

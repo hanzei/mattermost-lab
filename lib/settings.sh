@@ -5,7 +5,6 @@
 LDAP_BASE_DN=dc=planetexpress,dc=test
 LDAP_ADMIN_PASSWORD="admin"
 
-# The search engine versions ./lab uses when SEARCH_VERSION is empty.
 ELASTICSEARCH_DEFAULT_VERSION=8.19.26
 OPENSEARCH_DEFAULT_VERSION=2.19.9
 

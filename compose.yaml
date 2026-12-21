@@ -213,11 +213,6 @@ services:
       retries: 60
     restart: unless-stopped
 
-  # The search engine, when SEARCH_ENGINE is set: one node, plain HTTP, no
-  # security, so nothing fails on certificates. Each engine has its own profile
-  # and index volume; ./lab starts the one lab.env names and removes the other.
-  # Both answer as "search" too, which the exporter uses. Disk watermarks are
-  # off so a full laptop disk can't make the indices read-only.
   elasticsearch:
     build:
       context: ./images/elasticsearch
@@ -230,6 +225,7 @@ services:
       cluster.name: mattermost-lab
       discovery.type: single-node
       xpack.security.enabled: "false"
+      # Off so a full laptop disk can't make the indices read-only.
       cluster.routing.allocation.disk.threshold_enabled: "false"
       ES_JAVA_OPTS: -Xms1g -Xmx1g
       # JSON logs in logs/, where the log collector reads them.
@@ -275,7 +271,6 @@ services:
       retries: 60
     restart: unless-stopped
 
-  # Search engine metrics for Prometheus; reads Elasticsearch and OpenSearch alike.
   search-exporter:
     image: quay.io/prometheuscommunity/elasticsearch-exporter:v1.11.0@sha256:a056739b095df4baaa076f0b31321394233da9a240eeada2623d1b028b7ee7a6
     profiles: [elasticsearch, opensearch]

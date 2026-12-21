@@ -49,6 +49,7 @@ start_load() {
     || die_with_log "${log}" "Starting the load generator failed (log: .lab/logs/loadtest.log)."
 }
 
+mmctl_local() { in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local "$@"; }
 local_api() { in_first curl -sS --max-time 10 --unix-socket "${LOCAL_SOCKET}" "http://localhost$1"; }
 
 wait_for_nodes() {
@@ -101,10 +102,10 @@ create_token() {
   file="$(token_file)"
   [[ -s "${file}" ]] && return 0
   log="${LAB_DIR}/.lab/logs/token.log"
-  in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local config set ServiceSettings.EnableUserAccessTokens true > "${log}" 2>&1 \
+  mmctl_local config set ServiceSettings.EnableUserAccessTokens true > "${log}" 2>&1 \
     || die_with_log "${log}" "Turning on personal access tokens failed (log: .lab/logs/token.log)."
   # Only stdout: warnings on stderr must not end up in the token.
-  out="$(in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local token generate sysadmin lab 2>> "${log}")" \
+  out="$(mmctl_local token generate sysadmin lab 2>> "${log}")" \
     || die_with_log "${log}" "Creating a token for sysadmin failed (log: .lab/logs/token.log)."
   # mmctl prints "<token>: <description>"; a token is a 26-character Mattermost ID.
   token="${out%%:*}"
@@ -123,7 +124,7 @@ set_email_settings() {
     "EmailSettings.EnableSMTPAuth false" \
     "EmailSettings.ConnectionSecurity " \
     "ServiceSettings.EnableEmailInvitations true"; do
-    in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local config set "${setting%% *}" "${setting#* }" >> "${log}" 2>&1 \
+    mmctl_local config set "${setting%% *}" "${setting#* }" >> "${log}" 2>&1 \
       || die_with_log "${log}" "Pointing Mattermost's email at Inbucket failed (log: .lab/logs/email.log)."
   done
   echo "    email goes to Inbucket"
@@ -190,7 +191,7 @@ setup_sso() {
 }
 
 sso_config_set() {
-  in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local config set "$1" "$2" >> "${LAB_DIR}/${SSO_LOG}" 2>&1 \
+  mmctl_local config set "$1" "$2" >> "${LAB_DIR}/${SSO_LOG}" 2>&1 \
     || die_with_log "${LAB_DIR}/${SSO_LOG}" "Setting $1 failed (log: ${SSO_LOG})."
 }
 

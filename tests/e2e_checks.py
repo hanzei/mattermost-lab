@@ -419,8 +419,10 @@ def check_bulk_index(engine):
     return retry(attempt, seconds=900, every=15)
 
 
-def check_search_finds_old_post():
-    """Searching for a word from a channel's oldest post finds that post."""
+def check_search_finds_old_post(engine):
+    """Searching for a word from a channel's oldest post finds that post, and the
+    engine holds it too: Mattermost falls back to database search, which would
+    find the post without the engine."""
     auth = login(NGINX, lab_tls())
     channel = first_channel(NGINX, auth)
     _, _, page = http("GET", "%s/api/v4/channels/%s/posts?per_page=200" % (NGINX, channel["id"]),
@@ -432,8 +434,12 @@ def check_search_finds_old_post():
         _, _, found = http("POST", "%s/api/v4/teams/%s/posts/search" % (NGINX, channel["team_id"]),
                            {"terms": word, "is_or_search": False}, headers=auth, context=lab_tls())
         hits = found.get("order", []) if isinstance(found, dict) else []
-        return post["id"] in hits, "search for %r: %d hits, post %s %s" % (
-            word, len(hits), post["id"], "found" if post["id"] in hits else "missing")
+        _, _, indexed = http("POST", "http://%s:9200/*posts*/_search" % engine, {"query": {"bool": {"filter": [
+            {"ids": {"values": [post["id"]]}}, {"match": {"message": word}}]}}})
+        in_engine = isinstance(indexed, dict) and bool(indexed.get("hits", {}).get("hits"))
+        return post["id"] in hits and in_engine, "search for %r: %d hits, post %s %s; %s %s it" % (
+            word, len(hits), post["id"], "found" if post["id"] in hits else "missing",
+            engine, "matches" if in_engine else "doesn't match")
     return retry(attempt)
 
 

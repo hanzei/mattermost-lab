@@ -125,7 +125,6 @@ cluster_reports_missing() {
   echo "cluster check never reported mm-app-2 missing: ${out}"
   return 1
 }
-# No container or index volume of the engine is left.
 engine_gone() {
   local left
   left="$(docker ps -a --format '{{.Names}}' --filter "name=${COMPOSE_PROJECT_NAME}-$1-1"; docker volume ls -q --filter "name=${COMPOSE_PROJECT_NAME}_$1-data")"
@@ -240,7 +239,7 @@ check "Start with OpenSearch succeeds" lab_ok
 check "It restarts Mattermost for the new backend" lab_said "restarted Mattermost for the new engine"
 check "mm-app-2 searches with OpenSearch" config_value_on 2 ElasticsearchSettings.Backend '"opensearch"'
 check "The bulk index fills OpenSearch" http_check bulk-index opensearch
-check "Search finds a post from before search was on" http_check search-finds-old-post
+check "Search finds a post from before search was on" http_check search-finds-old-post opensearch
 check "Prometheus scrapes the search exporter" http_check prom-up search opensearch
 check "OpenSearch's log reaches Loki" http_check loki '{service_name="search"}' 'opensearch'
 run_lab start
@@ -252,7 +251,7 @@ check "Switching to Elasticsearch succeeds" lab_ok
 check "No OpenSearch container or index is left" engine_gone opensearch
 check "mm-app-2 searches with Elasticsearch" config_value_on 2 ElasticsearchSettings.Backend '"elasticsearch"'
 check "The bulk index fills Elasticsearch" http_check bulk-index elasticsearch
-check "Search finds the old post through Elasticsearch" http_check search-finds-old-post
+check "Search finds the old post through Elasticsearch" http_check search-finds-old-post elasticsearch
 use_settings "NODE_COUNT=2"
 PHASE_NOTE="search off"
 run_lab start

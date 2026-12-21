@@ -10,7 +10,8 @@ compose() {
   # The load generator and the search engines have profiles of their own, so
   # that `up` of the other services leaves them alone. Naming the profiles here
   # lets stop, down and ps reach them too; `up` always names its services.
-  COMPOSE_PROFILES=load,elasticsearch,opensearch docker compose --project-name "${COMPOSE_PROJECT_NAME}" \
+  # shellcheck disable=SC2153  # SEARCH_ENGINES comes from lib/search.sh
+  COMPOSE_PROFILES="load,${SEARCH_ENGINES// /,}" docker compose --project-name "${COMPOSE_PROJECT_NAME}" \
     --project-directory "${LAB_DIR}" "${files[@]}" "$@"
 }
 

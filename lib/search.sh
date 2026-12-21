@@ -2,15 +2,10 @@
 
 SEARCH_ENGINES="elasticsearch opensearch"
 
-# The engine and version Mattermost was last set up with, as "<engine> <version>".
-# The search setup writes it once it has finished; ./lab reset deletes it.
 search_record() { echo "${LAB_DIR}/.lab/search.env"; }
 recorded_search() { cat "$(search_record)" 2>/dev/null || true; }
 wanted_search() { [[ -z "${SEARCH_ENGINE}" ]] || echo "${SEARCH_ENGINE} ${SEARCH_VERSION}"; }
 
-# Brings up the engine lab.env names. When that isn't what Mattermost was last
-# set up with, every engine and its index go first: a new engine or version
-# starts from an empty index, which the search setup then fills.
 start_search() {
   local log="${LAB_DIR}/.lab/logs/compose.log" engine
   if [[ "$(recorded_search)" != "$(wanted_search)" ]]; then
@@ -39,9 +34,6 @@ render_search_targets() {
 
 SEARCH_LOG=.lab/logs/search.log
 
-# Points Mattermost at the engine lab.env names, or turns search off, when that
-# differs from what it was last set up with. Otherwise it leaves Mattermost's
-# search settings to the System Console, so changes made for a repro stick.
 setup_search() {
   local wanted backend setting
   wanted="$(wanted_search)"
@@ -82,7 +74,7 @@ setup_search() {
 }
 
 search_mmctl() {
-  in_first env MMCTL_LOCAL_SOCKET_PATH="${LOCAL_SOCKET}" "${MMCTL}" --local "$@" 2>> "${LAB_DIR}/${SEARCH_LOG}" \
+  mmctl_local "$@" 2>> "${LAB_DIR}/${SEARCH_LOG}" \
     || die_with_log "${LAB_DIR}/${SEARCH_LOG}" "mmctl $1 $2 $3 failed (log: ${SEARCH_LOG})."
 }
 
@@ -99,7 +91,6 @@ wait_for_search_engine() {
   done
 }
 
-# One node at a time, so the cluster stays up.
 restart_nodes() {
   local i
   for (( i = 1; i <= NODE_COUNT; i++ )); do

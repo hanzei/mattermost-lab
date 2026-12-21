@@ -26,6 +26,12 @@ scrape_configs:
       - targets: [log-collector:8888]
         labels: {instance: log-collector}
 
+  # Empty unless SEARCH_ENGINE is set; ./lab writes the file.
+  - job_name: search
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/search.json]
+        refresh_interval: 30s
+
   - job_name: postgres
     static_configs:
       - targets: [postgres-exporter:9187]

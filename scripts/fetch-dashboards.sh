@@ -34,6 +34,7 @@ node grafana 1860 46 node-exporter-full.json
 postgres grafana 9628 8 postgresql-database.json
 nginx grafana 12708 1 nginx-exporter.json
 nginx grafana 12559 14 nginx-json-logs-loki.json
+search grafana 14191 1 elasticsearch-exporter.json
 "
 
 docker run --rm -i \

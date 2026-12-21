@@ -106,6 +106,7 @@ services:
       - ./config/otel/collector.yaml:/etc/otelcol/collector.yaml:ro
       - pgdata:/pgdata:ro
       - nginx-logs:/nginx-logs:ro
+      - search-logs:/search-logs:ro
       - log-collector-data:/var/lib/otelcol
     networks: [lab]
     depends_on: [loki]

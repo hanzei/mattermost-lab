@@ -1,6 +1,7 @@
-# Ships Postgres and nginx logs to Loki over OTLP/HTTP. The app nodes run their
-# own collectors, installed by Parthenon. This one reads the log files straight
-# from the Postgres and nginx volumes, so it needs no Docker socket.
+# Ships Postgres, nginx and search engine logs to Loki over OTLP/HTTP. The app
+# nodes run their own collectors, installed by Parthenon. This one reads the log
+# files straight from the Postgres, nginx and search log volumes, so it needs no
+# Docker socket.
 extensions:
   file_storage:
     directory: /var/lib/otelcol
@@ -76,6 +77,31 @@ receivers:
       service.instance.id: nginx
       host.name: nginx
 
+  # The search engine's log, when SEARCH_ENGINE is set. Elasticsearch and
+  # OpenSearch write the same format to the same file, and only one runs at a
+  # time: [2026-12-21T10:00:00,000][INFO ][o.o.n.Node   ] [opensearch] started
+  file_log/search:
+    include: [/search-logs/mattermost-lab.log]
+    start_at: beginning
+    storage: file_storage
+    operators:
+      - type: regex_parser
+        regex: '^\[[^\]]*\]\[(?P<sev>[A-Z]+)\s*\]'
+        on_error: send_quiet
+        severity:
+          parse_from: attributes.sev
+          mapping:
+            debug: [TRACE, DEBUG]
+            info: [INFO]
+            warn: [WARN]
+            error: [ERROR]
+            fatal: [FATAL]
+      - {type: remove, field: attributes.sev, if: 'attributes.sev != nil'}
+    resource:
+      service.name: search
+      service.instance.id: search
+      host.name: search
+
 processors:
   memory_limiter:
     check_interval: 1s
@@ -125,7 +151,7 @@ service:
                 port: 8888
   pipelines:
     logs/files:
-      receivers: [file_log/postgresql, file_log/nginx_error]
+      receivers: [file_log/postgresql, file_log/nginx_error, file_log/search]
       processors: [memory_limiter, transform/severity_text, resource, batch]
       exporters: [otlp_http/loki]
     logs/nginx_access:

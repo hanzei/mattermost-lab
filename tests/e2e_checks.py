@@ -436,14 +436,17 @@ def check_search_finds_old_post(engine):
     _, _, page = http("GET", "%s/api/v4/channels/%s/posts?per_page=200" % (NGINX, channel["id"]),
                       headers=auth, context=lab_tls())
     posts = sorted(page["posts"].values(), key=lambda p: p["create_at"])
-    post, word = next((p, w) for p in posts for w in re.findall(r"[a-z]{7,}", p["message"].lower()))
+    # Every word must match, so that a few common sample words still single out
+    # the post among the first page of hits.
+    post, words = next((p, w[:4]) for p in posts for w in [sorted(set(re.findall(r"[a-z]{7,}", p["message"].lower())))] if w)
+    word = " ".join(words)
 
     def attempt():
         _, _, found = http("POST", "%s/api/v4/teams/%s/posts/search" % (NGINX, channel["team_id"]),
                            {"terms": word, "is_or_search": False}, headers=auth, context=lab_tls())
         hits = found.get("order", []) if isinstance(found, dict) else []
         _, _, indexed = http("POST", "http://%s:9200/*posts*/_search" % engine, {"query": {"bool": {"filter": [
-            {"ids": {"values": [post["id"]]}}, {"match": {"message": word}}]}}})
+            {"ids": {"values": [post["id"]]}}, {"match": {"message": {"query": word, "operator": "and"}}}]}}})
         in_engine = isinstance(indexed, dict) and bool(indexed.get("hits", {}).get("hits"))
         return post["id"] in hits and in_engine, "search for %r: %d hits, post %s %s; %s %s it" % (
             word, len(hits), post["id"], "found" if post["id"] in hits else "missing",

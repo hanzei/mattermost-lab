@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """HTTP checks for tests/e2e.sh. Runs in a container on the lab network, so it
-reaches Prometheus, Loki, Grafana, nginx, Inbucket and every app node by name or address.
+reaches Prometheus, Loki, Grafana, nginx, Inbucket, Keycloak and every app node by name or address.
 
     python3 e2e_checks.py <check> [args...]
 
@@ -31,6 +31,7 @@ NGINX = "https://nginx"
 LAB_CERT = "/repo/.cache/tls/lab.crt"
 TOKEN_FILE = "/repo/.lab/sysadmin.token"
 INBUCKET = "http://inbucket:9001"
+KEYCLOAK = "http://keycloak:8080"
 
 
 def lab_tls():
@@ -338,6 +339,90 @@ def check_post(ip, post_id, want):
     return ok, "post %s: HTTP %s" % (post_id, status)
 
 
+def keycloak_admin():
+    form = urllib.parse.urlencode({
+        "grant_type": "password", "client_id": "admin-cli",
+        "username": "admin", "password": os.environ.get("KEYCLOAK_ADMIN_PASSWORD", "admin"),
+    }).encode()
+    _, _, body = http("POST", KEYCLOAK + "/realms/master/protocol/openid-connect/token", form,
+                      {"Content-Type": "application/x-www-form-urlencoded"})
+    return {"Authorization": "Bearer " + body["access_token"]}
+
+
+def keycloak_user(auth, username):
+    _, _, users = http("GET", "%s/admin/realms/lab/users?exact=true&username=%s" % (KEYCLOAK, username), headers=auth)
+    return users[0]
+
+
+def check_saml_descriptor():
+    """Keycloak's SAML descriptor answers and sends the browser to the host port."""
+    status, _, body = http("GET", KEYCLOAK + "/realms/lab/protocol/saml/descriptor", raw=True)
+    want = "http://localhost:%s/realms/lab/protocol/saml" % os.environ["KEYCLOAK_PORT"]
+    return status == 200 and want.encode() in body, "HTTP %s, names %s: %s" % (status, want, want.encode() in body)
+
+
+def check_ldap_login(user):
+    """A directory user logs in with their LDAP password and gets an LDAP account."""
+    status, _, me = http("POST", NGINX + "/api/v4/users/login", {"login_id": user, "password": user}, context=lab_tls())
+    service = me.get("auth_service") if isinstance(me, dict) else me
+    return status == 200 and service == "ldap", "HTTP %s, auth service %s" % (status, service)
+
+
+def check_channel_members(team, channel, *users):
+    """Each user is in the channel, or, written -user, isn't."""
+    tls = lab_tls()
+    auth = login(NGINX, tls)
+    _, _, ch = http("GET", "%s/api/v4/teams/name/%s/channels/name/%s" % (NGINX, team, channel), headers=auth, context=tls)
+
+    def attempt():
+        _, _, members = http("GET", "%s/api/v4/users?in_channel=%s&per_page=200" % (NGINX, ch["id"]), headers=auth, context=tls)
+        names = {m["username"] for m in members}
+        ok = all((u[1:] not in names) if u.startswith("-") else (u in names) for u in users)
+        return ok, "%s has %s" % (channel, sorted(names))
+    return retry(attempt)
+
+
+def check_ldap_sync():
+    """Runs an LDAP sync in Mattermost and waits for it to finish."""
+    tls = lab_tls()
+    auth = login(NGINX, tls)
+
+    def latest():
+        _, _, jobs = http("GET", NGINX + "/api/v4/jobs/type/ldap_sync?page=0&per_page=1", headers=auth, context=tls)
+        return jobs[0] if jobs else {"id": "", "status": ""}
+
+    before = latest()["id"]
+    status, _, body = http("POST", NGINX + "/api/v4/ldap/sync", {}, auth, context=tls)
+    if status != 200:
+        return False, "starting the sync: HTTP %s %s" % (status, body)
+
+    def attempt():
+        job = latest()
+        return job["id"] != before and job["status"] == "success", "latest sync job: %s" % job["status"]
+    return retry(attempt, seconds=300)
+
+
+def check_keycloak_set_email(user, email):
+    """Changes a user's email through Keycloak's admin API, which writes it to LDAP."""
+    auth = keycloak_admin()
+    user_rep = keycloak_user(auth, user)
+    user_rep["email"] = email
+    status, _, body = http("PUT", "%s/admin/realms/lab/users/%s" % (KEYCLOAK, user_rep["id"]), user_rep, auth)
+    return status == 204, "HTTP %s %s" % (status, body or "")
+
+
+def check_keycloak_leave_group(user, group):
+    """Takes a user out of a group through Keycloak's admin API, which writes it to LDAP."""
+    auth = keycloak_admin()
+    user_id = keycloak_user(auth, user)["id"]
+    _, _, groups = http("GET", "%s/admin/realms/lab/users/%s/groups" % (KEYCLOAK, user_id), headers=auth)
+    match = [g for g in groups if g["name"] == group]
+    if not match:
+        return False, "%s isn't in %s in Keycloak: %s" % (user, group, [g["name"] for g in groups])
+    status, _, body = http("DELETE", "%s/admin/realms/lab/users/%s/groups/%s" % (KEYCLOAK, user_id, match[0]["id"]), headers=auth)
+    return status == 204, "HTTP %s %s" % (status, body or "")
+
+
 CHECKS = {
     "prom-up": check_prom_up,
     "requests-per-node": check_requests_per_node,
@@ -359,6 +444,12 @@ CHECKS = {
     "config-editable": check_config_editable,
     "create-post": check_create_post,
     "post": check_post,
+    "saml-descriptor": check_saml_descriptor,
+    "ldap-login": check_ldap_login,
+    "channel-members": check_channel_members,
+    "ldap-sync": check_ldap_sync,
+    "keycloak-set-email": check_keycloak_set_email,
+    "keycloak-leave-group": check_keycloak_leave_group,
 }
 
 if __name__ == "__main__":

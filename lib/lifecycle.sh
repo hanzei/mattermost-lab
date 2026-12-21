@@ -2,7 +2,7 @@
 
 COMPOSE_PROJECT_NAME=mattermost-lab
 NODE_IMAGE=mattermost-lab-node:local
-STOCK_SERVICES="postgres postgres-exporter nginx nginx-exporter log-collector loki prometheus grafana inbucket"
+STOCK_SERVICES="postgres postgres-exporter nginx nginx-exporter log-collector loki prometheus grafana inbucket openldap keycloak"
 
 compose() {
   local files=(-f "${LAB_DIR}/compose.yaml")
@@ -92,13 +92,16 @@ cmd_stop() {
 }
 
 cmd_reset() {
+  # Gone first, so a reset that fails halfway still gets a new token and SSO
+  # setup on the next start.
+  rm -f "$(sso_marker)" "$(token_file)"
   compose down -v --remove-orphans
   # The shared files belong to UID 2000, which a host user can't delete on Linux.
   if [[ -d "${LAB_DIR}/data" ]]; then
     docker run --rm --platform linux/amd64 -v "${LAB_DIR}/data:/data" "$(node_base_image)" \
       find /data -mindepth 1 -delete || die "Clearing ${LAB_DIR}/data failed."
   fi
-  rm -f "$(state_file)" "$(token_file)"
+  rm -f "$(state_file)"
   rm -rf "${LAB_DIR}/.lab/logs"
   say "Lab reset. Downloads and nginx's certificate in .cache/ were kept."
 }
@@ -164,5 +167,7 @@ EOF
 Grafana     http://localhost:${GRAFANA_PORT}  (admin / ${GRAFANA_ADMIN_PASSWORD})
 Prometheus  http://localhost:${PROMETHEUS_PORT}
 Inbucket    http://localhost:${INBUCKET_PORT}  (every email Mattermost sends)
+Keycloak    http://localhost:${KEYCLOAK_PORT}/admin/master/console/#/lab  (admin / ${KEYCLOAK_ADMIN_PASSWORD})
+            edits the LDAP directory; users and groups are in the README
 EOF
 }

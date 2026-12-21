@@ -18,6 +18,9 @@ evaluation environment for Mattermost engineers, not a customer demo.
 - Every email Mattermost sends (invites, password resets, notifications) goes to
   an [Inbucket](https://inbucket.org) container with a web inbox; nothing leaves
   your machine.
+- LDAP and SAML login through [Keycloak](https://www.keycloak.org), with an
+  OpenLDAP directory behind it and one LDAP group synced to a team and a
+  channel. See [SSO](#sso).
 - A light, steady load (mattermost-load-test-ng) runs through nginx from startup,
   so the dashboards show real traffic.
 
@@ -50,6 +53,7 @@ When it finishes, `./lab start` prints:
 | Grafana | http://localhost:13000 | `admin` / `admin` |
 | Prometheus | http://localhost:19090 | |
 | Inbucket, the lab's mail | http://localhost:19001 | |
+| Keycloak, the directory and SAML | http://localhost:18081/admin/master/console/#/lab | `admin` / `admin` |
 
 It also prints a personal access token for `sysadmin`, saved in
 `.lab/sysadmin.token`, for curl and scripts:
@@ -87,10 +91,10 @@ gitignored and wins over the example.
 | `MATTERMOST_SERVICE_ENVIRONMENT` | production | `test` for an internal test license; Mattermost accepts only licenses signed for its environment. Needs `./lab reset` to change. |
 | `PARTHENON_REPO`, `PARTHENON_REF` | | The Parthenon commit to install with, downloaded once into `.cache/parthenon/`. |
 | `PARTHENON_DIR` | empty | A local Parthenon checkout to use instead, e.g. to test a Parthenon change. |
-| `MATTERMOST_PORT`, `GRAFANA_PORT`, `PROMETHEUS_PORT`, `INBUCKET_PORT` | 18065, 13000, 19090, 19001 | Bound to 127.0.0.1. Need `./lab reset` to change. Mattermost is HTTPS only. |
+| `MATTERMOST_PORT`, `GRAFANA_PORT`, `PROMETHEUS_PORT`, `INBUCKET_PORT`, `KEYCLOAK_PORT` | 18065, 13000, 19090, 19001, 18081 | Bound to 127.0.0.1. Need `./lab reset` to change. Mattermost is HTTPS only. |
 | `MATTERMOST_HTTP_PORT` | 18080 | Plain HTTP, redirected to `https://localhost:<MATTERMOST_PORT>`. Bound to 127.0.0.1. Needs `./lab reset` to change. |
 | `LAB_SUBNET` | 172.29.86.0/24 | Must not overlap another Docker network. Needs `./lab reset` to change. |
-| `DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD` | | Lab-local. Postgres and Grafana take them only when their data is created, so they need `./lab reset` to change. |
+| `DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD` | | Lab-local. Postgres, Grafana and Keycloak take them only when their data is created, so they need `./lab reset` to change. |
 
 `./lab start` refuses to run when a setting that needs a reset has changed since
 the lab was created, and says so. It also refuses a lab created before the lab
@@ -145,6 +149,52 @@ echo 'MATTERMOST_TARBALL=.cache/builds/mattermost-enterprise-linux-amd64.tar.gz'
    cluster status lists every node with one config, and starts the load. The
    SMTP settings are set on every start, so an SMTP change made in the System
    Console is undone by the next `./lab start`.
+7. Sets up SSO once per lab, before the cluster check: syncs the directory into
+   Keycloak, sets Mattermost's LDAP and SAML settings, uploads Keycloak's
+   signing certificate, and links the `staff` group. `.lab/sso.done` marks it
+   done (`./lab reset` deletes it). After that the System Console owns those
+   settings: later starts don't touch them.
+
+## SSO
+
+Keycloak's admin console is the one place to change the directory. It writes
+users, emails and group memberships through to OpenLDAP, so Mattermost's next
+LDAP sync and the next SAML login both see the change. The directory and
+Keycloak keep your edits across `./lab stop` and `./lab start`; `./lab reset`
+brings back the seed data.
+
+Every password equals the username. Emails are `<username>@planetexpress.test`.
+
+| Group | Members |
+|---|---|
+| `crew` | `fry`, `leela`, `bender` |
+| `management` | `professor`, `hermes` |
+| `staff` | the `crew` group, `amy`, `zoidberg`, `scruffy` |
+
+`kif` and `nibbler` are in no group. `staff` is linked in Mattermost to the
+invite-only team `planet-express` and its private channel `delivery`, with
+membership synced, so a sync has to resolve the nested `crew` group.
+
+- **One login method per account.** Mattermost ties each account to LDAP or
+  SAML, not both. The setup logs `fry`, `leela` and `bender` in once with LDAP,
+  so they start as LDAP accounts and are in `delivery`. Any other user's first
+  login, LDAP or the **Keycloak** button, decides theirs.
+- **Group sync.** A directory user joins `planet-express` and `delivery` only
+  after their first login and the next sync. Run a sync with **Synchronize
+  Now** in System Console > AD/LDAP, or `./lab mmctl ldap sync`.
+- **SAML matching.** SAML is synced with LDAP and matches users on the LDAP
+  `entryUUID` (Keycloak's `LDAP_ID`), as customers are told to set it up. To
+  match on email instead, which is what breaks when an email changes, clear
+  **Id Attribute** in System Console > SAML 2.0. An LDAP sync that runs between
+  an email change and the next SAML login can update or deactivate the account
+  first, so note when syncs run.
+- **The directory admin.** `uid=admin,dc=planetexpress,dc=test` / `admin`, for
+  `ldapsearch` in the `openldap` container:
+  `docker exec mattermost-lab-openldap-1 ldapsearch -x -H ldap://localhost -D uid=admin,dc=planetexpress,dc=test -w admin -b dc=planetexpress,dc=test`.
+- **Nested groups are read-only in Keycloak.** Change memberships there; change
+  the nesting in LDAP if a ticket needs it.
+- Keycloak runs in development mode on plain HTTP, and Mattermost reaches the
+  directory over plain LDAP.
 
 ## Expected start times
 
@@ -222,7 +272,8 @@ To get a new certificate, stop the lab, delete `.cache/tls/` and run
 
 ## Tests
 
-- `tests/lab_test.sh`: fast, no Docker. Preflight, generated files and dashboards.
+- `tests/lab_test.sh`: fast, no Docker. Preflight, generated files, dashboards
+  and the order of the setup steps, SSO included.
 - `tests/e2e.sh`: the acceptance run against a real lab. Needs a license and
   internet access, and takes about 30 minutes; it installs nodes several times.
   Your `lab.env` is kept. Until Parthenon issue

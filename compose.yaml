@@ -20,6 +20,9 @@ volumes:
   loki-data:
   log-collector-data:
   inbucket-data:
+  openldap-data:
+  openldap-config:
+  keycloak-data:
 
 services:
   postgres:
@@ -142,6 +145,68 @@ services:
     volumes:
       - inbucket-data:/storage
     networks: [lab]
+    restart: unless-stopped
+
+  # The directory behind Keycloak, for LDAP login and group sync. It loads
+  # config/openldap/entries.ldif only into empty volumes, so edits survive stop
+  # and start, and ./lab reset brings the seed data back.
+  openldap:
+    image: docker.io/vegardit/openldap:2.6.10@sha256:110b418aa7e792f362e8f751e160d5be87c6b2f3ec0401edf57637d2acef7ec8
+    hostname: openldap
+    environment:
+      LDAP_INIT_ORG_DN: ${LDAP_BASE_DN}
+      LDAP_INIT_ORG_NAME: Planet Express
+      LDAP_INIT_ROOT_USER_PW: ${LDAP_ADMIN_PASSWORD}
+      # Plain LDAP only. No lockout after failed logins, and short passwords
+      # allowed, so repros don't trip over the password policy.
+      LDAP_TLS_ENABLED: "false"
+      LDAP_LDAPS_ENABLED: "false"
+      LDAP_INIT_PPOLICY_MAX_FAILURES: "0"
+      LDAP_INIT_PPOLICY_PW_MIN_LENGTH: "3"
+      LDAP_PPOLICY_PQCHECKER_RULE: "0|00000000"
+    volumes:
+      - ./config/openldap/entries.ldif:/opt/ldifs/init_org_entries.ldif:ro
+      - openldap-data:/var/lib/ldap
+      - openldap-config:/etc/ldap/slapd.d
+    networks: [lab]
+    healthcheck:
+      test: ["CMD", "ldapsearch", "-x", "-H", "ldap://localhost", "-D", "uid=admin,${LDAP_BASE_DN}", "-w", "${LDAP_ADMIN_PASSWORD}", "-b", "ou=Users,${LDAP_BASE_DN}", "-s", "base"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # The place to edit the directory, and Mattermost's SAML identity provider.
+  # It imports config/keycloak/lab-realm.json only when the realm doesn't exist
+  # yet, so console edits survive stop and start. Its hostname is the address
+  # the browser uses; the lab reaches it as http://keycloak:8080.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
+    hostname: keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT}
+      KC_HEALTH_ENABLED: "true"
+      # Filled into the realm file on import.
+      LDAP_BASE_DN: ${LDAP_BASE_DN}
+      LDAP_ADMIN_PASSWORD: ${LDAP_ADMIN_PASSWORD}
+      MATTERMOST_PORT: ${MATTERMOST_PORT}
+    ports:
+      - 127.0.0.1:${KEYCLOAK_PORT}:8080
+    volumes:
+      - ./config/keycloak/lab-realm.json:/opt/keycloak/data/import/lab-realm.json:ro
+      - keycloak-data:/opt/keycloak/data
+    networks: [lab]
+    depends_on:
+      openldap: {condition: service_healthy}
+    # The image has no curl; bash's /dev/tcp asks the management port.
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
     restart: unless-stopped
 
   # Steady light traffic through nginx. ./lab starts it last, once the cluster

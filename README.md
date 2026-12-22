@@ -107,20 +107,24 @@ served Mattermost over HTTPS; run `./lab reset` once.
 
 ## Running a build from source
 
-To run Mattermost `master` (or any branch) from a local checkout:
+To run Mattermost `master` (or any branch):
 
 ```bash
-scripts/build-mattermost.sh            # or: scripts/build-mattermost.sh ~/path/to/mattermost
+scripts/build-mattermost.sh --master   # or without --master: what your checkouts have checked out
 echo 'MATTERMOST_TARBALL=.cache/builds/mattermost-enterprise-linux-amd64.tar.gz' >> lab.env
 ./lab start
 ```
 
-- The script builds the server and webapp for linux/amd64 with whatever the
-  `mattermost` repo and the `enterprise` repo beside it (or
-  `BUILD_ENTERPRISE_DIR`) have checked out. Check out `master` in both first.
-  It repacks a Mac build into the release layout Parthenon needs.
-- Without `gpg` the build leaves out the prepackaged plugins. The lab doesn't
-  need them.
+- The script builds the server and webapp for linux/amd64 from the `mattermost`
+  repo (`MATTERMOST_SRC`, else `~/src/mattermost/mattermost`) and the
+  `enterprise` repo beside it. It repacks a Mac build into the release layout
+  Parthenon needs, and leaves out the prepackaged plugins, which the lab doesn't
+  need.
+- `--master` fetches both repos and builds `origin/master` in worktrees of them
+  under `.cache/src/`, so your checkouts stay on whatever branch they're on. The
+  first run is slow (webapp `node_modules`, a cold Go cache); later runs reuse
+  them. To update the lab to the latest `master`:
+  `scripts/build-mattermost.sh --master && ./lab start`.
 - `./lab start` copies the build into each node and installs it with Parthenon's
   `mattermost_tarball`, so it needs a Parthenon with that answer
   ([mm-tomreeve/implement#57](https://github.com/mm-tomreeve/implement/pull/57));
